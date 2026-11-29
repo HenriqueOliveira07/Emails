@@ -4,6 +4,7 @@ Suporta Twilio e Meta (WhatsApp Business API direta).
 """
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
@@ -11,6 +12,13 @@ import structlog
 from app.config import settings
 
 logger = structlog.get_logger(__name__)
+
+PRIORITY_TAGS = {
+    "CRITICO": "CRÍTICO",
+    "ALTO": "ALTO",
+    "MEDIO": "MÉDIO",
+    "BAIXO": "BAIXO",
+}
 
 PRIORITY_LABELS = {
     "CRITICO": "🔴 CRÍTICO",
@@ -37,13 +45,16 @@ class WhatsAppSender:
         remetente = f"{sender_name} <{sender_email}>" if sender_name else sender_email
 
         received_at: Optional[datetime] = email_data.get("received_at")
+        tz = ZoneInfo(settings.TIMEZONE)
         if isinstance(received_at, datetime):
-            horario = received_at.astimezone(timezone.utc).strftime("%d/%m/%Y %H:%M")
+            if received_at.tzinfo is None:
+                received_at = received_at.replace(tzinfo=timezone.utc)
+            horario = received_at.astimezone(tz).strftime("%d/%m/%Y %H:%M")
         else:
-            horario = datetime.now().strftime("%d/%m/%Y %H:%M")
+            horario = datetime.now(tz).strftime("%d/%m/%Y %H:%M")
 
         subject = email_data.get("subject", "(Sem assunto)")
-        summary = ai_result.get("summary", email_data.get("body_preview", ""))[:400]
+        summary = (ai_result.get("summary") or email_data.get("body_preview", ""))[:400]
         has_attachments = email_data.get("has_attachments", False)
         attachment_count = email_data.get("attachment_count", 0)
         action_required = ai_result.get("action_required", False)
@@ -51,7 +62,7 @@ class WhatsAppSender:
         category = ai_result.get("category", "Geral")
 
         lines = [
-            f"[{priority_raw}]",
+            f"[{PRIORITY_TAGS.get(priority_raw, priority_raw)}]",
             "Novo e-mail importante recebido",
             "",
             f"Remetente: {remetente}",

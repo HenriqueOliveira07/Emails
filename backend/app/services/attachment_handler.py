@@ -7,6 +7,7 @@ import hashlib
 import mimetypes
 import os
 import re
+from zoneinfo import ZoneInfo
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -27,7 +28,35 @@ ALLOWED_EXTENSIONS = {
 DANGEROUS_EXTENSIONS = {
     ".exe", ".bat", ".cmd", ".sh", ".ps1", ".vbs",
     ".js", ".jar", ".msi", ".scr", ".pif", ".com",
+    ".hta", ".lnk", ".iso", ".img", ".dll", ".wsf",
+    ".docm", ".xlsm", ".pptm",  # Office com macros
 }
+
+
+# Assinaturas (magic bytes) esperadas por extensão - detecta arquivos disfarçados
+MAGIC_SIGNATURES = {
+    ".pdf": [b"%PDF"],
+    ".xlsx": [b"PK\x03\x04"],
+    ".docx": [b"PK\x03\x04"],
+    ".zip": [b"PK\x03\x04", b"PK\x05\x06"],
+    ".png": [b"\x89PNG"],
+    ".jpg": [b"\xff\xd8\xff"],
+    ".jpeg": [b"\xff\xd8\xff"],
+    ".gif": [b"GIF87a", b"GIF89a"],
+}
+EXECUTABLE_SIGNATURES = [b"MZ", b"\x7fELF"]
+
+
+def check_content_signature(filename: str, content: bytes) -> Tuple[bool, str]:
+    """Valida se o conteúdo bate com a extensão e não é um executável."""
+    head = content[:8]
+    if any(head.startswith(sig) for sig in EXECUTABLE_SIGNATURES):
+        return False, "Conteúdo executável detectado"
+    ext = Path(filename).suffix.lower()
+    expected = MAGIC_SIGNATURES.get(ext)
+    if expected and not any(head.startswith(sig) for sig in expected):
+        return False, f"Conteúdo não corresponde à extensão {ext}"
+    return True, ""
 
 
 class AttachmentHandler:
@@ -41,6 +70,10 @@ class AttachmentHandler:
     def _build_path(self, email_data: Dict[str, Any]) -> Path:
         """Constrói o caminho de destino: /base/YYYY/MM/DD/Remetente/"""
         received_at: datetime = email_data.get("received_at") or datetime.now(timezone.utc)
+        if received_at.tzinfo is None:
+            received_at = received_at.replace(tzinfo=timezone.utc)
+        # Pasta pelo dia local (ex.: e-mail às 22h de Brasília não cai no dia seguinte)
+        received_at = received_at.astimezone(ZoneInfo(settings.TIMEZONE))
         sender_email: str = email_data.get("sender_email", "desconhecido")
         sender_name: str = email_data.get("sender_name", "")
 
@@ -89,9 +122,12 @@ class AttachmentHandler:
 
     def _is_extension_allowed(self, filename: str) -> Tuple[bool, str]:
         """Verifica se a extensão é permitida e não é perigosa."""
-        ext = Path(filename).suffix.lower()
-        if ext in DANGEROUS_EXTENSIONS:
-            return False, f"Extensão perigosa: {ext}"
+        suffixes = [sfx.lower() for sfx in Path(filename).suffixes]
+        ext = suffixes[-1] if suffixes else ""
+        if any(sfx in DANGEROUS_EXTENSIONS for sfx in suffixes):
+            return False, f"Extensão perigosa: {''.join(suffixes)}"
+        if ext not in ALLOWED_EXTENSIONS:
+            return False, f"Tipo de arquivo não permitido: {ext or '(sem extensão)'}"
         return True, ""
 
     def _get_content_bytes(self, attachment: Dict[str, Any]) -> Optional[bytes]:
@@ -117,7 +153,10 @@ class AttachmentHandler:
         dest_dir = self._build_path(email_data)
 
         for att in attachments:
-            original_name = att.get("name", "arquivo_sem_nome")
+            original_name = att.get("name") or "arquivo_sem_nome"
+            if att.get("isInline") and Path(original_name).suffix.lower() in {".png", ".jpg", ".jpeg", ".gif"}:
+                # Imagens inline (assinaturas/logos) não são anexos de negócio
+                continue
             mime_type = att.get("contentType", "") or mimetypes.guess_type(original_name)[0] or ""
             content = self._get_content_bytes(att)
 
@@ -136,6 +175,11 @@ class AttachmentHandler:
             allowed, reason = self._is_extension_allowed(original_name)
             if not allowed:
                 logger.warning("attachment_blocked", filename=original_name, reason=reason)
+                continue
+
+            safe_content, reason = check_content_signature(original_name, content)
+            if not safe_content:
+                logger.warning("attachment_suspicious", filename=original_name, reason=reason)
                 continue
 
             safe_name = self._sanitize_filename(original_name)

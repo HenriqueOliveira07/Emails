@@ -49,6 +49,7 @@ async def _check_new_emails_async() -> Dict[str, Any]:
     from app.services.whatsapp_sender import WhatsAppSender
     from app.services.attachment_handler import AttachmentHandler
     from app.services.log_service import LogService
+    from app.services.email_filter import adjust_priority, pre_filter, should_notify
     from sqlalchemy import select
 
     cycle_start = time.monotonic()
@@ -89,17 +90,28 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                 if existing.scalar_one_or_none():
                     continue
 
-                # Classificar com IA
-                ai_result = classifier.classify_email(parsed)
+                # Pré-filtro determinístico (bloqueados / newsletters) sem gastar IA
+                ignore, reason = pre_filter(parsed)
+                if ignore:
+                    try:
+                        await reader.mark_as_read(message_id)
+                    except Exception:
+                        pass
+                    await log_svc.log_email_ignored(message_id, parsed["sender_email"], reason)
+                    await db.commit()
+                    stats["emails_ignored"] += 1
+                    continue
 
-                # Marcar como lido no Outlook
-                try:
-                    await reader.mark_as_read(message_id)
-                except Exception:
-                    pass
+                # Classificar com IA + regras corporativas (VIP, horário, importância)
+                ai_result = adjust_priority(parsed, classifier.classify_email(parsed))
 
                 if ai_result.get("is_spam"):
+                    try:
+                        await reader.mark_as_read(message_id)
+                    except Exception:
+                        pass
                     await log_svc.log_email_ignored(message_id, parsed["sender_email"], "spam")
+                    await db.commit()
                     stats["emails_ignored"] += 1
                     continue
 
@@ -167,9 +179,20 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                         email_record.id, att["filename"], att["file_path"], att["file_size"]
                     )
 
-                # Enviar WhatsApp se for CRÍTICO ou ALTO
+                # Resumo inteligente de PDFs + extração de boletos/NF
+                for att in attachments_data:
+                    text = att.get("pdf_text") or att.get("ocr_text")
+                    if text and len(text) > 50:
+                        try:
+                            att["invoice_data"] = classifier.extract_invoice_data(text)
+                            if att.get("pdf_text"):
+                                att["invoice_data"]["resumo"] = classifier.summarize_pdf(text)
+                        except Exception as e:
+                            logger.warning("attachment_ai_failed", error=str(e))
+
+                # Enviar WhatsApp conforme prioridade mínima configurada
                 whatsapp_sent = False
-                if priority in (PriorityLevel.CRITICAL, PriorityLevel.HIGH):
+                if should_notify(ai_result.get("priority", "BAIXO")):
                     parsed["attachment_count"] = len(attachments_data)
                     wa_result = await whatsapp.send_email_notification(parsed, ai_result)
                     whatsapp_sent = wa_result.get("success", False)
@@ -207,11 +230,26 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     ai_result.get("priority", ""),
                     duration_ms,
                 )
+                await db.commit()
                 stats["emails_processed"] += 1
+
+                # Só marca como lido depois de persistido: falhas serão reprocessadas
+                try:
+                    await reader.mark_as_read(message_id)
+                except Exception as e:
+                    logger.warning("mark_as_read_failed", error=str(e))
 
             except Exception as e:
                 logger.error("email_processing_error", error=str(e))
                 stats["errors"] += 1
+                await db.rollback()
+                try:
+                    await log_svc.log_error(
+                        "email_processing", type(e).__name__, str(e), {"message_id": raw.get("id", "")}
+                    )
+                    await db.commit()
+                except Exception:
+                    await db.rollback()
 
         await db.commit()
 

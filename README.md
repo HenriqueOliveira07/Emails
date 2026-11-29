@@ -40,14 +40,26 @@ check_new_emails()
 OutlookEmailReader ──► Microsoft Graph API
       │
       ▼
+Pré-filtro (bloqueados, List-Unsubscribe, Precedence: bulk) ──► ignorado sem custo de IA
+      │
+      ▼
 AIClassifier (Claude) ──► Prioridade + Resumo
+      │
+      ▼
+Regras corporativas (VIP ≥ ALTO, importância alta, ação fora do expediente ⇒ CRÍTICO)
       │
       ├── CRÍTICO/ALTO ──► WhatsAppSender ──► Notificação imediata
       │
       ├── AttachmentHandler ──► /Emails_Importantes/YYYY/MM/DD/Sender/
       │
       └── PostgreSQL ──► Registro completo + Logs
+                  │
+                  ▼
+      Marca como lido no Outlook (só após persistir — falhas são reprocessadas)
 ```
+
+Diagramas detalhados (arquitetura corporativa, fluxograma operacional e modelo de dados) em
+[`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
 ## Pré-requisitos
 
@@ -141,17 +153,24 @@ POST /api/settings/trigger-summary # Enviar resumo diário
 
 ## Organização de Anexos
 
+Os anexos são gravados em `/Emails_Importantes/` dentro dos containers, montado no host em
+`./Emails_Importantes` (altere com `ATTACHMENTS_HOST_DIR`). A data usada é a do fuso `TIMEZONE`.
+
 ```
-/app/attachments/
-└── Emails_Importantes/
-    └── 2026/
-        └── 05/
-            └── 27/
-                └── Financeiro_Empresa/
-                    ├── boleto_maio_2026.pdf
-                    ├── contrato_fornecedor_abc6f2.docx
-                    └── nf_12345.xml
+Emails_Importantes/
+└── 2026/
+    └── 05/
+        └── 26/
+            └── Fornecedor X/
+                ├── boleto_maio_2026.pdf
+                ├── boleto_maio_2026_abc6f2.pdf   ← duplicado renomeado
+                └── nf_12345.xml
 ```
+
+Tipos aceitos: PDF, XLSX/XLS, DOCX/DOC, CSV, ZIP, imagens (JPG/PNG/GIF), XML e TXT.
+São bloqueados: executáveis e scripts (inclusive dupla extensão como `fatura.pdf.exe`),
+Office com macro (`.docm/.xlsm/.pptm`), arquivos cujo conteúdo não bate com a extensão
+(ex.: executável renomeado para `.pdf`) e imagens inline de assinatura.
 
 ## Prioridades
 
@@ -161,6 +180,16 @@ POST /api/settings/trigger-summary # Enviar resumo diário
 | ALTO | 🟠 | Aprovações, contratos, pagamentos, diretoria | ✅ Imediato |
 | MÉDIO | 🟡 | Fornecedores, clientes, pendências | ❌ |
 | BAIXO | 🟢 | Informativos, atualizações rotineiras | ❌ |
+
+A prioridade mínima para notificar é ajustável com `NOTIFY_MIN_PRIORITY`.
+
+### Filtros personalizados
+
+| Variável | Efeito |
+|----------|--------|
+| `VIP_SENDERS` | Lista JSON de e-mails ou domínios (`@cliente.com.br`). Nunca são tratados como spam e recebem prioridade mínima ALTO. |
+| `BLOCKED_SENDERS` | Lista JSON de e-mails/domínios sempre ignorados, sem chamar a IA. |
+| `BUSINESS_HOURS_START` / `END` | Expediente (fuso `TIMEZONE`). E-mail ALTO que exige ação fora dele ou no fim de semana sobe para CRÍTICO. |
 
 ## Comandos Úteis
 
@@ -182,13 +211,33 @@ docker compose up -d --scale celery-worker=3
 
 # Ver tarefas no Flower
 open http://localhost:5555
+
+# Migrações do banco (rodam automaticamente ao subir o backend)
+docker compose exec backend alembic upgrade head
+docker compose exec backend alembic revision --autogenerate -m "descrição"
 ```
+
+## Testes
+
+```bash
+cd backend
+pip install -r requirements.txt -r requirements-dev.txt
+pytest -q                                   # testes unitários
+
+# Teste de ponta a ponta do ciclo do worker (precisa de um PostgreSQL vazio)
+TEST_DATABASE_URL=postgresql+asyncpg://user:senha@localhost:5432/emails_test pytest -q
+```
+
+O teste de integração simula Outlook, Claude e WhatsApp e verifica: newsletters e remetentes
+bloqueados ignorados sem chamar a IA, anexo salvo na pasta correta, WhatsApp enviado só para
+CRÍTICO/ALTO, e-mails marcados como lidos e nenhuma duplicidade numa segunda execução.
 
 ## Segurança e LGPD
 
+- API REST e dashboard protegidos por token Bearer (`API_TOKEN`, comparação em tempo constante;
+  `API_TOKENS` permite rotação). O dashboard pede o token na primeira chamada e o guarda só na aba.
 - Credenciais criptografadas com Fernet (AES-128-CBC + HMAC-SHA256)
-- Tokens JWT com expiração configurável
-- Validação de tipos de arquivo (bloqueio de executáveis)
+- Lista de tipos permitidos, bloqueio de executáveis/macros e verificação de assinatura (magic bytes)
 - Logs de auditoria completos com retenção configurável
 - Sem armazenamento de senhas em texto plano
 - Conexões PostgreSQL com pool e timeout
@@ -196,6 +245,7 @@ open http://localhost:5555
 ## Variáveis de Ambiente Obrigatórias
 
 ```
+API_TOKEN                  # Token de acesso da API/dashboard (openssl rand -hex 32)
 OUTLOOK_CLIENT_ID          # Azure App Registration
 OUTLOOK_CLIENT_SECRET      # Azure App Secret
 OUTLOOK_TENANT_ID          # Azure Tenant ID
@@ -212,7 +262,7 @@ WHATSAPP_PHONE_NUMBER      # Número Twilio WhatsApp
 | Categoria | Tecnologia |
 |-----------|-----------|
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 |
-| IA | Claude (Anthropic) claude-sonnet-4-6 |
+| IA | Claude (Anthropic) claude-sonnet-5-5 (configurável em `CLAUDE_MODEL`) |
 | Fila | Celery 5, Redis 7 |
 | Banco | PostgreSQL 16 |
 | Frontend | Next.js 14, TailwindCSS, Recharts |

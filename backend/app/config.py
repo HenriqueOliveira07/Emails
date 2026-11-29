@@ -37,6 +37,11 @@ class Settings(BaseSettings):
         description="Chave Fernet base64 para criptografia de credenciais",
     )
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    API_TOKEN: str = Field(
+        default="",
+        description="Token Bearer exigido pela API REST/dashboard (gere com: openssl rand -hex 32)",
+    )
+    API_TOKENS: List[str] = Field(default_factory=list, description="Tokens adicionais (rotação)")
 
     # -------------------------------------------------------------------------
     # Banco de Dados PostgreSQL
@@ -126,7 +131,7 @@ class Settings(BaseSettings):
         description="Chave da API da Anthropic (Claude)",
     )
     CLAUDE_MODEL: str = Field(
-        default="claude-sonnet-4-6",
+        default="claude-sonnet-5-5",
         description="Modelo Claude a usar para classificação",
     )
     CLAUDE_MAX_TOKENS: int = 1024
@@ -146,12 +151,30 @@ class Settings(BaseSettings):
         default=60,
         description="Intervalo de verificação de novos e-mails em segundos",
     )
+    TIMEZONE: str = Field(
+        default="America/Sao_Paulo",
+        description="Fuso horário usado nas notificações e na pasta de anexos",
+    )
+    NOTIFY_MIN_PRIORITY: str = Field(
+        default="ALTO",
+        description="Prioridade mínima para envio no WhatsApp: CRITICO | ALTO | MEDIO | BAIXO",
+    )
+    VIP_SENDERS: List[str] = Field(
+        default_factory=list,
+        description="E-mails/domínios VIP (ex: diretoria@empresa.com, @cliente.com.br) - prioridade mínima ALTO",
+    )
+    BLOCKED_SENDERS: List[str] = Field(
+        default_factory=list,
+        description="E-mails/domínios sempre ignorados (ex: @marketing.com)",
+    )
+    BUSINESS_HOURS_START: int = 7
+    BUSINESS_HOURS_END: int = 19
     MAX_EMAILS_PER_BATCH: int = Field(
         default=25,
         description="Número máximo de e-mails processados por ciclo",
     )
     ATTACHMENTS_BASE_PATH: str = Field(
-        default="/app/attachments",
+        default="/Emails_Importantes",
         description="Caminho base para salvar anexos",
     )
     MAX_ATTACHMENT_SIZE_MB: int = Field(

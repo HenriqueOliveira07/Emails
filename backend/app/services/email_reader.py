@@ -95,12 +95,14 @@ class OutlookEmailReader:
         user = settings.OUTLOOK_EMAIL_ADDRESS
         url = f"{GRAPH_BASE}/users/{user}/mailFolders/inbox/messages"
         params = {
-            "$filter": "isRead eq false",
-            "$orderby": "receivedDateTime desc",
+            # A Graph API exige que a propriedade do $orderby também apareça no
+            # $filter (e primeiro), senão retorna "InefficientFilter".
+            "$filter": "receivedDateTime ge 1900-01-01T00:00:00Z and isRead eq false",
+            "$orderby": "receivedDateTime asc",
             "$top": max_emails,
             "$select": (
                 "id,subject,from,toRecipients,ccRecipients,body,bodyPreview,"
-                "receivedDateTime,hasAttachments,importance,conversationId"
+                "receivedDateTime,hasAttachments,importance,conversationId,internetMessageHeaders"
             ),
         }
         data = await self._get(url, params=params)
@@ -151,6 +153,10 @@ class OutlookEmailReader:
             "has_attachments": raw.get("hasAttachments", False),
             "importance": raw.get("importance", "normal"),
             "conversation_id": raw.get("conversationId", ""),
+            "headers": {
+                h.get("name", "").lower(): h.get("value", "")
+                for h in (raw.get("internetMessageHeaders") or [])
+            },
             "raw_data": {
                 "id": raw.get("id"),
                 "importance": raw.get("importance"),

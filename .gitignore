@@ -48,3 +48,6 @@ Thumbs.db
 
 # ─── Alembic ─────────────────────────────────────────────────
 alembic/versions/*.py
+Emails_Importantes/
+*.tsbuildinfo
+__pycache__/

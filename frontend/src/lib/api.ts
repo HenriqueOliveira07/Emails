@@ -4,6 +4,45 @@ const BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 export const api = axios.create({ baseURL: BASE + "/api" });
 
+const TOKEN_KEY = "emails_api_token";
+
+export function getToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.sessionStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    window.sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    /* armazenamento indisponível: token vale só nesta aba */
+  }
+}
+
+api.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+api.interceptors.response.use(
+  (r) => r,
+  (error) => {
+    if (error?.response?.status === 401 && typeof window !== "undefined") {
+      const token = window.prompt("Informe o token de acesso da API (API_TOKEN):");
+      if (token) {
+        setToken(token.trim());
+        window.location.reload();
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
 export interface EmailItem {
   id: number;
   message_id: string;
