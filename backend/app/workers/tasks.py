@@ -20,7 +20,16 @@ def run_async(coro):
     try:
         return loop.run_until_complete(coro)
     finally:
+        # O pool do asyncpg fica preso ao loop que criou as conexões.
+        # Descartá-lo aqui evita "attached to a different loop" na próxima execução.
+        from app.db.database import engine
+
+        try:
+            loop.run_until_complete(engine.dispose())
+        except Exception as exc:  # pragma: no cover - apenas log defensivo
+            logger.warning("engine_dispose_failed", error=str(exc))
         loop.close()
+        asyncio.set_event_loop(None)
 
 
 @celery_app.task(

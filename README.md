@@ -184,11 +184,24 @@ docker compose up -d --scale celery-worker=3
 open http://localhost:5555
 ```
 
+## Testes
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
+
+Cobrem controle de acesso, organização/deduplicação/bloqueio de anexos, fallback do classificador e o ciclo de vida do pool de banco nos workers Celery.
+
 ## Segurança e LGPD
 
 - Credenciais criptografadas com Fernet (AES-128-CBC + HMAC-SHA256)
-- Tokens JWT com expiração configurável
-- Validação de tipos de arquivo (bloqueio de executáveis)
+- Controle de acesso à API REST via header `X-API-Key` (variável `API_ACCESS_KEY`; vazio = desabilitado, com aviso no log)
+- Validação de anexos por lista de permissão (PDF, XLSX, DOCX, CSV, ZIP, imagens, XML…); executáveis, atalhos, ISOs e Office com macro são bloqueados
+
+> **Atenção:** o painel Next.js envia a chave definida em `API_ACCESS_KEY` (embutida no build como `NEXT_PUBLIC_API_KEY`).
+> Ela fica visível no navegador, então exponha o painel apenas na rede interna/VPN ou atrás de SSO no proxy.
 - Logs de auditoria completos com retenção configurável
 - Sem armazenamento de senhas em texto plano
 - Conexões PostgreSQL com pool e timeout
