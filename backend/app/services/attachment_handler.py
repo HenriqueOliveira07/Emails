@@ -15,14 +15,24 @@ import aiofiles
 import structlog
 
 from app.config import settings
+from app.utils.timeutils import to_local
 
 logger = structlog.get_logger(__name__)
 
 ALLOWED_EXTENSIONS = {
     ".pdf", ".xlsx", ".xls", ".docx", ".doc",
-    ".csv", ".zip", ".jpg", ".jpeg", ".png",
-    ".gif", ".xml", ".txt",
+    ".csv", ".zip", ".xml", ".txt",
+    ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff",
 }
+
+# Assinaturas de executáveis: bloqueia arquivos disfarçados (ex.: "nota.pdf" que é um .exe)
+EXECUTABLE_MAGIC = (
+    b"MZ",          # Windows PE (.exe/.dll/.scr)
+    b"\x7fELF",     # Linux ELF
+    b"\xca\xfe\xba\xbe",  # Mach-O universal / Java class
+    b"\xcf\xfa\xed\xfe",  # Mach-O 64
+    b"#!",          # script com shebang
+)
 
 DANGEROUS_EXTENSIONS = {
     ".exe", ".bat", ".cmd", ".sh", ".ps1", ".vbs",
@@ -40,7 +50,8 @@ class AttachmentHandler:
 
     def _build_path(self, email_data: Dict[str, Any]) -> Path:
         """Constrói o caminho de destino: /base/YYYY/MM/DD/Remetente/"""
-        received_at: datetime = email_data.get("received_at") or datetime.now(timezone.utc)
+        # Pastas pelo dia local (um e-mail às 22h em Brasília não vai para a pasta do dia seguinte)
+        received_at: datetime = to_local(email_data.get("received_at"))
         sender_email: str = email_data.get("sender_email", "desconhecido")
         sender_name: str = email_data.get("sender_name", "")
 
@@ -61,7 +72,8 @@ class AttachmentHandler:
     def _sanitize_dirname(name: str) -> str:
         """Remove caracteres inválidos de nomes de diretório."""
         safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)
-        safe = safe.strip(". ")
+        safe = re.sub(r"\s+", "_", safe.strip())
+        safe = safe.strip("._ ")
         return safe[:80] or "desconhecido"
 
     @staticmethod
@@ -92,7 +104,14 @@ class AttachmentHandler:
         ext = Path(filename).suffix.lower()
         if ext in DANGEROUS_EXTENSIONS:
             return False, f"Extensão perigosa: {ext}"
+        if ext not in ALLOWED_EXTENSIONS:
+            return False, f"Tipo de arquivo não permitido: {ext or '(sem extensão)'}"
         return True, ""
+
+    @staticmethod
+    def _looks_executable(content: bytes) -> bool:
+        """Detecta executáveis pelo conteúdo, independentemente da extensão."""
+        return content.startswith(EXECUTABLE_MAGIC)
 
     def _get_content_bytes(self, attachment: Dict[str, Any]) -> Optional[bytes]:
         """Extrai o conteúdo binário de um anexo da Graph API."""
@@ -134,6 +153,8 @@ class AttachmentHandler:
                 continue
 
             allowed, reason = self._is_extension_allowed(original_name)
+            if allowed and self._looks_executable(content):
+                allowed, reason = False, "Conteúdo executável disfarçado"
             if not allowed:
                 logger.warning("attachment_blocked", filename=original_name, reason=reason)
                 continue

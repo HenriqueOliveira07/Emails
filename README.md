@@ -49,6 +49,8 @@ AIClassifier (Claude) ──► Prioridade + Resumo
       └── PostgreSQL ──► Registro completo + Logs
 ```
 
+> Diagramas detalhados (Mermaid) de componentes, fluxograma operacional, rotinas e segurança: [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+
 ## Pré-requisitos
 
 - Docker e Docker Compose v2+
@@ -123,6 +125,8 @@ Acesse `http://localhost` após iniciar os serviços.
 - Indicador de status das integrações
 - Botão "Verificar Agora" para disparo manual
 
+**Páginas:** `/dashboard`, `/emails` (filtros por prioridade, remetente e anexos), `/notifications` (histórico + reenvio de falhas), `/attachments` (arquivos salvos e caminho), `/logs` (auditoria, filtro de erros), `/settings` (status das integrações e palavras-chave).
+
 ## API REST
 
 Documentação completa: `http://localhost:8000/api/docs`
@@ -161,6 +165,20 @@ POST /api/settings/trigger-summary # Enviar resumo diário
 | ALTO | 🟠 | Aprovações, contratos, pagamentos, diretoria | ✅ Imediato |
 | MÉDIO | 🟡 | Fornecedores, clientes, pendências | ❌ |
 | BAIXO | 🟢 | Informativos, atualizações rotineiras | ❌ |
+
+## Testes
+
+```bash
+cd backend
+pip install -r requirements.txt -r requirements-dev.txt
+pytest
+```
+
+Cobrem a classificação por palavras-chave, o formato da mensagem WhatsApp, a organização de pastas por data local/remetente, a deduplicação de nomes e o bloqueio de anexos perigosos.
+
+## Fuso horário
+
+`TIMEZONE` (padrão `America/Sao_Paulo`) define o horário exibido no WhatsApp, a pasta do dia dos anexos e o agendamento do resumo diário.
 
 ## Comandos Úteis
 

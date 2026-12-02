@@ -64,3 +64,53 @@ export const triggerCheck = () => api.post("/settings/trigger-check").then((r) =
 
 export const fetchEmails = (params?: Record<string, string | number | boolean>) =>
   api.get("/emails", { params }).then((r) => r.data);
+
+export interface AttachmentItem {
+  id: number;
+  email_id: number;
+  filename: string;
+  original_filename: string;
+  file_path: string;
+  file_size: number | null;
+  file_type: string;
+  saved_at: string | null;
+  is_malicious: boolean;
+  has_ai_summary: boolean;
+  sender_email: string;
+  subject: string;
+}
+
+export interface ProcessingLogItem {
+  id: number;
+  action: string;
+  success: boolean;
+  duration_ms: number | null;
+  timestamp: string;
+  error_type: string | null;
+  error_message: string | null;
+  details: Record<string, unknown> | null;
+}
+
+export const fetchAllNotifications = (limit = 100): Promise<NotificationItem[]> =>
+  api.get(`/notifications?limit=${limit}`).then((r) => r.data);
+
+export const retryNotification = (id: number) =>
+  api.post(`/notifications/${id}/retry`).then((r) => r.data);
+
+export const fetchAttachments = (limit = 200): Promise<AttachmentItem[]> =>
+  api.get(`/dashboard/attachments?limit=${limit}`).then((r) => r.data);
+
+export const fetchProcessingLogs = (limit = 200): Promise<ProcessingLogItem[]> =>
+  api.get(`/dashboard/processing-logs?limit=${limit}`).then((r) => r.data);
+
+export const fetchSettings = () => api.get("/settings").then((r) => r.data);
+
+export const fmtDate = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString("pt-BR") : "—";
+
+export const fmtBytes = (n: number | null | undefined) => {
+  if (!n) return "—";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+};

@@ -131,6 +131,11 @@ class Settings(BaseSettings):
     )
     CLAUDE_MAX_TOKENS: int = 1024
 
+    TIMEZONE: str = Field(
+        default="America/Sao_Paulo",
+        description="Fuso horário usado nas mensagens e na organização das pastas de anexos",
+    )
+
     # -------------------------------------------------------------------------
     # Sentry (monitoramento de erros)
     # -------------------------------------------------------------------------
