@@ -5,11 +5,12 @@ import time
 from contextlib import asynccontextmanager
 
 import structlog
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import settings
+from app.core.security import require_api_key
 from app.db.database import create_tables
 
 logger = structlog.get_logger(__name__)
@@ -18,6 +19,8 @@ logger = structlog.get_logger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Iniciando sistema de monitoramento de e-mails...")
+    if not settings.API_KEY:
+        logger.warning("api_key_not_configured", detail="API REST sem autenticação — defina API_KEY")
     await create_tables()
     logger.info("Tabelas criadas/verificadas com sucesso")
     yield
@@ -66,10 +69,15 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 from app.api.routes import dashboard, emails, notifications, settings as settings_router  # noqa: E402
 
-app.include_router(dashboard.router, prefix="/api/dashboard", tags=["Dashboard"])
-app.include_router(emails.router, prefix="/api/emails", tags=["E-mails"])
-app.include_router(notifications.router, prefix="/api/notifications", tags=["Notificações"])
-app.include_router(settings_router.router, prefix="/api/settings", tags=["Configurações"])
+_protected = [Depends(require_api_key)]
+app.include_router(dashboard.router, prefix="/api/dashboard", tags=["Dashboard"], dependencies=_protected)
+app.include_router(emails.router, prefix="/api/emails", tags=["E-mails"], dependencies=_protected)
+app.include_router(
+    notifications.router, prefix="/api/notifications", tags=["Notificações"], dependencies=_protected
+)
+app.include_router(
+    settings_router.router, prefix="/api/settings", tags=["Configurações"], dependencies=_protected
+)
 
 
 @app.get("/api/health", tags=["Sistema"])

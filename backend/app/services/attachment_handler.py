@@ -7,6 +7,7 @@ import hashlib
 import mimetypes
 import os
 import re
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -21,12 +22,14 @@ logger = structlog.get_logger(__name__)
 ALLOWED_EXTENSIONS = {
     ".pdf", ".xlsx", ".xls", ".docx", ".doc",
     ".csv", ".zip", ".jpg", ".jpeg", ".png",
-    ".gif", ".xml", ".txt",
+    ".gif", ".webp", ".bmp", ".tif", ".tiff",
+    ".xml", ".txt",
 }
 
 DANGEROUS_EXTENSIONS = {
     ".exe", ".bat", ".cmd", ".sh", ".ps1", ".vbs",
     ".js", ".jar", ".msi", ".scr", ".pif", ".com",
+    ".hta", ".lnk", ".iso", ".docm", ".xlsm", ".dll",
 }
 
 
@@ -89,10 +92,33 @@ class AttachmentHandler:
 
     def _is_extension_allowed(self, filename: str) -> Tuple[bool, str]:
         """Verifica se a extensão é permitida e não é perigosa."""
-        ext = Path(filename).suffix.lower()
-        if ext in DANGEROUS_EXTENSIONS:
-            return False, f"Extensão perigosa: {ext}"
+        suffixes = [sfx.lower() for sfx in Path(filename).suffixes]
+        ext = suffixes[-1] if suffixes else ""
+        # Bloqueia também extensões duplas do tipo "fatura.pdf.exe"
+        if any(sfx in DANGEROUS_EXTENSIONS for sfx in suffixes):
+            return False, f"Extensão perigosa: {''.join(suffixes)}"
+        if ext not in ALLOWED_EXTENSIONS:
+            return False, f"Extensão não permitida: {ext or '(sem extensão)'}"
         return True, ""
+
+    @staticmethod
+    def _zip_is_suspicious(content: bytes) -> Tuple[bool, str]:
+        """Inspeciona um ZIP sem extraí-lo: executáveis internos, zip bomb ou arquivo corrompido."""
+        import io
+
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                total_uncompressed = 0
+                for info in zf.infolist():
+                    total_uncompressed += info.file_size
+                    inner_suffixes = [s.lower() for s in Path(info.filename).suffixes]
+                    if any(s in DANGEROUS_EXTENSIONS for s in inner_suffixes):
+                        return True, f"ZIP contém executável: {info.filename}"
+                if total_uncompressed > 500 * 1024 * 1024:
+                    return True, "ZIP descompactado excede 500 MB (possível zip bomb)"
+        except zipfile.BadZipFile:
+            return True, "ZIP corrompido ou inválido"
+        return False, ""
 
     def _get_content_bytes(self, attachment: Dict[str, Any]) -> Optional[bytes]:
         """Extrai o conteúdo binário de um anexo da Graph API."""
@@ -138,6 +164,12 @@ class AttachmentHandler:
                 logger.warning("attachment_blocked", filename=original_name, reason=reason)
                 continue
 
+            if Path(original_name).suffix.lower() == ".zip":
+                suspicious, reason = self._zip_is_suspicious(content)
+                if suspicious:
+                    logger.warning("attachment_blocked", filename=original_name, reason=reason)
+                    continue
+
             safe_name = self._sanitize_filename(original_name)
             unique_name = self._unique_filename(dest_dir, safe_name)
             file_path = dest_dir / unique_name
@@ -152,7 +184,7 @@ class AttachmentHandler:
 
             if ext == ".pdf":
                 pdf_text = self._extract_pdf_text(file_path)
-            elif ext in {".jpg", ".jpeg", ".png", ".gif"}:
+            elif ext in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff"}:
                 ocr_text = self._ocr_image(file_path)
 
             logger.info(

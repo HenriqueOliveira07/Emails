@@ -127,6 +127,13 @@ Acesse `http://localhost` após iniciar os serviços.
 
 Documentação completa: `http://localhost:8000/api/docs`
 
+Todas as rotas `/api/*` (exceto `/api/health`) exigem o header `X-API-Key`
+com o valor de `API_KEY` do `.env`. Exemplo:
+
+```bash
+curl -H "X-API-Key: $API_KEY" http://localhost/api/dashboard/stats
+```
+
 Principais endpoints:
 
 ```
@@ -188,10 +195,25 @@ open http://localhost:5555
 
 - Credenciais criptografadas com Fernet (AES-128-CBC + HMAC-SHA256)
 - Tokens JWT com expiração configurável
-- Validação de tipos de arquivo (bloqueio de executáveis)
+- API REST protegida por `X-API-Key` (comparação em tempo constante)
+- Lista de extensões permitidas (PDF, XLSX, DOCX, CSV, ZIP, XML, imagens); bloqueio de executáveis,
+  macros (`.xlsm`/`.docm`), extensões duplas (`fatura.pdf.exe`) e ZIPs com executáveis ou zip bombs
 - Logs de auditoria completos com retenção configurável
 - Sem armazenamento de senhas em texto plano
 - Conexões PostgreSQL com pool e timeout
+
+## Migrações e Testes
+
+```bash
+# Migrações de banco (Alembic assíncrono)
+docker compose exec backend alembic revision --autogenerate -m "inicial"
+docker compose exec backend alembic upgrade head
+
+# Testes automatizados
+cd backend && pip install -r requirements.txt && pytest
+```
+
+Arquitetura corporativa detalhada e fluxograma operacional: [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
 ## Variáveis de Ambiente Obrigatórias
 
@@ -201,6 +223,7 @@ OUTLOOK_CLIENT_SECRET      # Azure App Secret
 OUTLOOK_TENANT_ID          # Azure Tenant ID
 OUTLOOK_EMAIL_ADDRESS      # E-mail a monitorar
 ANTHROPIC_API_KEY          # Claude API
+API_KEY                    # Chave de acesso à API REST / painel
 WHATSAPP_TO_NUMBER         # Seu número WhatsApp
 TWILIO_ACCOUNT_SID         # Twilio Account SID
 TWILIO_AUTH_TOKEN          # Twilio Auth Token
@@ -212,7 +235,7 @@ WHATSAPP_PHONE_NUMBER      # Número Twilio WhatsApp
 | Categoria | Tecnologia |
 |-----------|-----------|
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 |
-| IA | Claude (Anthropic) claude-sonnet-4-6 |
+| IA | Claude (Anthropic) claude-sonnet-5-5 |
 | Fila | Celery 5, Redis 7 |
 | Banco | PostgreSQL 16 |
 | Frontend | Next.js 14, TailwindCSS, Recharts |
