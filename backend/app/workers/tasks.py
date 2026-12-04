@@ -15,12 +15,20 @@ logger = structlog.get_logger(__name__)
 
 def run_async(coro):
     """Executa coroutine em contexto síncrono do Celery."""
+    from app.db.database import engine
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
         return loop.run_until_complete(coro)
     finally:
-        loop.close()
+        # Cada tarefa roda em um event loop novo; conexões asyncpg ficam presas
+        # ao loop em que foram criadas. Descartar o pool aqui evita o erro
+        # "attached to a different loop" a partir da segunda execução.
+        try:
+            loop.run_until_complete(engine.dispose())
+        finally:
+            loop.close()
 
 
 @celery_app.task(
@@ -76,8 +84,10 @@ async def _check_new_emails_async() -> Dict[str, Any]:
     async with AsyncSessionLocal() as db:
         log_svc = LogService(db)
 
+        processed_ids = []
         for raw in raw_emails:
             email_start = time.monotonic()
+            savepoint = await db.begin_nested()
             try:
                 parsed = reader.parse_email(raw)
                 message_id = parsed["message_id"]
@@ -87,20 +97,18 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     select(EmailRecord).where(EmailRecord.message_id == message_id)
                 )
                 if existing.scalar_one_or_none():
+                    await savepoint.commit()
+                    processed_ids.append(message_id)
                     continue
 
                 # Classificar com IA
                 ai_result = classifier.classify_email(parsed)
 
-                # Marcar como lido no Outlook
-                try:
-                    await reader.mark_as_read(message_id)
-                except Exception:
-                    pass
-
                 if ai_result.get("is_spam"):
                     await log_svc.log_email_ignored(message_id, parsed["sender_email"], "spam")
                     stats["emails_ignored"] += 1
+                    await savepoint.commit()
+                    processed_ids.append(message_id)
                     continue
 
                 # Processar anexos
@@ -208,12 +216,24 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     duration_ms,
                 )
                 stats["emails_processed"] += 1
+                await savepoint.commit()
+                processed_ids.append(message_id)
 
             except Exception as e:
+                # Desfaz só este e-mail; a sessão continua utilizável para os demais.
+                await savepoint.rollback()
                 logger.error("email_processing_error", error=str(e))
                 stats["errors"] += 1
 
         await db.commit()
+
+        # Só marca como lido depois de persistido: em caso de falha o e-mail
+        # continua não lido e é reprocessado no próximo ciclo.
+        for mid in processed_ids:
+            try:
+                await reader.mark_as_read(mid)
+            except Exception as e:
+                logger.warning("mark_as_read_failed", message_id=mid, error=str(e))
 
         cycle_ms = (time.monotonic() - cycle_start) * 1000
         await log_svc.log_cycle_complete(
