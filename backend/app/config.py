@@ -142,6 +142,10 @@ class Settings(BaseSettings):
     # -------------------------------------------------------------------------
     # Configurações de Processamento
     # -------------------------------------------------------------------------
+    TIMEZONE: str = Field(
+        default="America/Sao_Paulo",
+        description="Fuso horário usado nas mensagens e no corte diário",
+    )
     CHECK_INTERVAL_SECONDS: int = Field(
         default=60,
         description="Intervalo de verificação de novos e-mails em segundos",

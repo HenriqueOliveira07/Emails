@@ -4,6 +4,7 @@ Suporta Twilio e Meta (WhatsApp Business API direta).
 """
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
@@ -18,6 +19,10 @@ PRIORITY_LABELS = {
     "MEDIO": "🟡 MÉDIO",
     "BAIXO": "🟢 BAIXO",
 }
+
+
+def _local_tz() -> ZoneInfo:
+    return ZoneInfo(settings.TIMEZONE)
 
 
 class WhatsAppSender:
@@ -38,9 +43,9 @@ class WhatsAppSender:
 
         received_at: Optional[datetime] = email_data.get("received_at")
         if isinstance(received_at, datetime):
-            horario = received_at.astimezone(timezone.utc).strftime("%d/%m/%Y %H:%M")
+            horario = received_at.astimezone(_local_tz()).strftime("%d/%m/%Y %H:%M")
         else:
-            horario = datetime.now().strftime("%d/%m/%Y %H:%M")
+            horario = datetime.now(_local_tz()).strftime("%d/%m/%Y %H:%M")
 
         subject = email_data.get("subject", "(Sem assunto)")
         summary = ai_result.get("summary", email_data.get("body_preview", ""))[:400]
@@ -81,7 +86,7 @@ class WhatsAppSender:
 
     async def send_daily_summary(self, stats: Dict[str, Any]) -> Dict[str, Any]:
         """Envia resumo diário via WhatsApp."""
-        today = datetime.now().strftime("%d/%m/%Y")
+        today = datetime.now(_local_tz()).strftime("%d/%m/%Y")
         message = (
             f"RESUMO DIÁRIO — {today}\n\n"
             f"E-mails processados: {stats.get('total', 0)}\n"

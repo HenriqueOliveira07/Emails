@@ -13,12 +13,36 @@ from app.workers.celery_app import celery_app
 logger = structlog.get_logger(__name__)
 
 
+def _local_today_start() -> datetime:
+    """Meia-noite de hoje no fuso local configurado (ex.: America/Sao_Paulo)."""
+    from zoneinfo import ZoneInfo
+    from app.config import settings
+
+    tz = ZoneInfo(settings.TIMEZONE)
+    now = datetime.now(tz)
+    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def run_async(coro):
-    """Executa coroutine em contexto síncrono do Celery."""
+    """
+    Executa coroutine em contexto síncrono do Celery.
+
+    Cada execução cria um event loop novo; por isso o pool de conexões asyncpg
+    precisa ser descartado ao final, senão a próxima tarefa reutilizaria
+    conexões presas a um loop já fechado ("attached to a different loop").
+    """
+    from app.db.database import engine
+
+    async def _runner():
+        try:
+            return await coro
+        finally:
+            await engine.dispose()
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        return loop.run_until_complete(coro)
+        return loop.run_until_complete(_runner())
     finally:
         loop.close()
 
@@ -89,17 +113,13 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                 if existing.scalar_one_or_none():
                     continue
 
-                # Classificar com IA
-                ai_result = classifier.classify_email(parsed)
-
-                # Marcar como lido no Outlook
-                try:
-                    await reader.mark_as_read(message_id)
-                except Exception:
-                    pass
+                # Classificar com IA (cliente síncrono -> thread para não bloquear o loop)
+                ai_result = await asyncio.to_thread(classifier.classify_email, parsed)
 
                 if ai_result.get("is_spam"):
                     await log_svc.log_email_ignored(message_id, parsed["sender_email"], "spam")
+                    await db.commit()
+                    await _mark_read_safely(reader, message_id)
                     stats["emails_ignored"] += 1
                     continue
 
@@ -207,13 +227,25 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     ai_result.get("priority", ""),
                     duration_ms,
                 )
+                # Commit por e-mail: uma falha isolada não descarta o lote inteiro.
+                await db.commit()
+                # Só marca como lido depois de persistido; se algo falhar antes,
+                # o e-mail continua não lido e é reprocessado no próximo ciclo.
+                await _mark_read_safely(reader, message_id)
                 stats["emails_processed"] += 1
 
             except Exception as e:
-                logger.error("email_processing_error", error=str(e))
+                await db.rollback()
+                logger.error("email_processing_error", error=str(e), message_id=raw.get("id"))
                 stats["errors"] += 1
-
-        await db.commit()
+                try:
+                    await log_svc.log_error(
+                        "email_processing", type(e).__name__, str(e)[:500],
+                        {"message_id": raw.get("id", "")},
+                    )
+                    await db.commit()
+                except Exception:
+                    await db.rollback()
 
         cycle_ms = (time.monotonic() - cycle_start) * 1000
         await log_svc.log_cycle_complete(
@@ -231,6 +263,13 @@ async def _check_new_emails_async() -> Dict[str, Any]:
     return stats
 
 
+async def _mark_read_safely(reader, message_id: str) -> None:
+    try:
+        await reader.mark_as_read(message_id)
+    except Exception as e:
+        logger.warning("mark_as_read_failed", message_id=message_id, error=str(e))
+
+
 @celery_app.task(name="app.workers.tasks.send_daily_summary")
 def send_daily_summary() -> Dict[str, Any]:
     return run_async(_send_daily_summary_async())
@@ -243,9 +282,8 @@ async def _send_daily_summary_async() -> Dict[str, Any]:
     from app.models.notification import NotificationLog, NotificationStatus
     from app.services.whatsapp_sender import WhatsAppSender
     from sqlalchemy import func, select
-    from datetime import date
 
-    today_start = datetime.combine(date.today(), datetime.min.time()).replace(tzinfo=timezone.utc)
+    today_start = _local_today_start()
 
     async with AsyncSessionLocal() as db:
         total = (await db.execute(
@@ -322,9 +360,8 @@ async def _retry_failed_async() -> Dict[str, Any]:
     from app.services.whatsapp_sender import WhatsAppSender
     from app.services.ai_classifier import AIClassifier
     from sqlalchemy import select
-    from datetime import date
 
-    today_start = datetime.combine(date.today(), datetime.min.time()).replace(tzinfo=timezone.utc)
+    today_start = _local_today_start()
     retried = 0
 
     async with AsyncSessionLocal() as db:

@@ -184,6 +184,19 @@ docker compose up -d --scale celery-worker=3
 open http://localhost:5555
 ```
 
+## Testes
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
+
+Os testes usam SQLite em memória e serviços simulados (Outlook, Claude, WhatsApp), sem credenciais reais.
+Cobrem: renovação do token MSAL, organização/deduplicação de anexos, formato da mensagem WhatsApp
+(horário local), classificação por palavras-chave e o ciclo completo de processamento
+(falha isolada por e-mail, marcação como lido só após persistir).
+
 ## Segurança e LGPD
 
 - Credenciais criptografadas com Fernet (AES-128-CBC + HMAC-SHA256)
