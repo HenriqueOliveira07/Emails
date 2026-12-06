@@ -2,6 +2,7 @@
 Classificação inteligente de e-mails usando Claude API.
 """
 import json
+import re
 from typing import Any, Dict, List, Optional
 
 import anthropic
@@ -109,8 +110,11 @@ Classifique este e-mail."""
                 max_tokens=settings.CLAUDE_MAX_TOKENS,
                 system=SYSTEM_PROMPT,
                 tools=[CLASSIFICATION_TOOL],
-                tool_choice={"type": "any"},
-                messages=[{"role": "user", "content": user_message}],
+                # "auto" funciona em todos os modelos atuais (modelos recentes
+                # rejeitam tool_choice "any"/"tool"); o prompt exige a ferramenta.
+                tool_choice={"type": "auto"},
+                messages=[{"role": "user", "content": user_message + "\n\nResponda usando a ferramenta classificar_email."}],
+                extra_body={"output_config": {"effort": settings.CLAUDE_EFFORT}},
             )
 
             for block in response.content:
@@ -130,14 +134,26 @@ Classifique este e-mail."""
 
         return self._fallback_classification(email_data)
 
+    @staticmethod
+    def _find_keywords(text: str, keywords: List[str]) -> List[str]:
+        """Retorna as palavras-chave presentes como palavra/expressão inteira.
+
+        Evita falsos positivos de substring (ex.: "sos" dentro de "processos").
+        """
+        found = []
+        for kw in keywords:
+            kw_l = kw.lower()
+            if re.search(rf"(?<!\w){re.escape(kw_l)}(?!\w)", text) and kw_l not in found:
+                found.append(kw_l)
+        return found
+
     def _fallback_classification(self, email_data: Dict[str, Any]) -> Dict[str, Any]:
         """Classificação por palavras-chave caso a API falhe."""
         text = (
             (email_data.get("subject", "") + " " + email_data.get("body_preview", "")).lower()
         )
 
-        spam_kws = [kw.lower() for kw in settings.SPAM_KEYWORDS]
-        if any(kw in text for kw in spam_kws):
+        if self._find_keywords(text, settings.SPAM_KEYWORDS):
             return {
                 "priority": "BAIXO",
                 "category": "Spam/Newsletter",
@@ -148,13 +164,9 @@ Classifique este e-mail."""
                 "action_description": "",
             }
 
-        critical_kws = [kw.lower() for kw in settings.PRIORITY_CRITICAL_KEYWORDS]
-        high_kws = [kw.lower() for kw in settings.PRIORITY_HIGH_KEYWORDS]
-        medium_kws = [kw.lower() for kw in settings.PRIORITY_MEDIUM_KEYWORDS]
-
-        found_critical = [kw for kw in critical_kws if kw in text]
-        found_high = [kw for kw in high_kws if kw in text]
-        found_medium = [kw for kw in medium_kws if kw in text]
+        found_critical = self._find_keywords(text, settings.PRIORITY_CRITICAL_KEYWORDS)
+        found_high = self._find_keywords(text, settings.PRIORITY_HIGH_KEYWORDS)
+        found_medium = self._find_keywords(text, settings.PRIORITY_MEDIUM_KEYWORDS)
 
         if found_critical:
             priority = "CRITICO"
@@ -187,7 +199,8 @@ Classifique este e-mail."""
         try:
             response = self._client.messages.create(
                 model=settings.CLAUDE_MODEL,
-                max_tokens=512,
+                max_tokens=settings.CLAUDE_MAX_TOKENS,
+                extra_body={"output_config": {"effort": settings.CLAUDE_EFFORT}},
                 messages=[{
                     "role": "user",
                     "content": (
@@ -195,7 +208,8 @@ Classifique este e-mail."""
                     ),
                 }],
             )
-            return response.content[0].text if response.content else ""
+            # Modelos atuais podem retornar blocos "thinking" antes do texto.
+            return next((b.text for b in response.content if b.type == "text"), "")
         except anthropic.APIError:
             return ""
 
@@ -223,12 +237,16 @@ Classifique este e-mail."""
         try:
             response = self._client.messages.create(
                 model=settings.CLAUDE_MODEL,
-                max_tokens=512,
+                max_tokens=settings.CLAUDE_MAX_TOKENS,
                 tools=[extract_tool],
-                tool_choice={"type": "any"},
+                tool_choice={"type": "auto"},
+                extra_body={"output_config": {"effort": settings.CLAUDE_EFFORT}},
                 messages=[{
                     "role": "user",
-                    "content": f"Extraia os dados financeiros deste documento:\n\n{trimmed}",
+                    "content": (
+                        "Extraia os dados financeiros deste documento usando a ferramenta "
+                        f"extrair_dados_financeiros:\n\n{trimmed}"
+                    ),
                 }],
             )
             for block in response.content:

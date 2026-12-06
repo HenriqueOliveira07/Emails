@@ -49,6 +49,8 @@ AIClassifier (Claude) ──► Prioridade + Resumo
       └── PostgreSQL ──► Registro completo + Logs
 ```
 
+> Diagramas detalhados (arquitetura corporativa e fluxograma operacional em Mermaid): [docs/ARQUITETURA.md](docs/ARQUITETURA.md)
+
 ## Pré-requisitos
 
 - Docker e Docker Compose v2+
@@ -66,6 +68,9 @@ cd emails
 # 2. Configure as variáveis de ambiente
 cp .env.example .env
 nano .env  # Preencha todas as variáveis obrigatórias
+
+# 2.1 Gere a chave de acesso da API e coloque em API_ACCESS_KEY no .env
+python3 -c "import secrets;print(secrets.token_urlsafe(32))"
 
 # 3. Suba os serviços
 docker compose up -d
@@ -127,6 +132,9 @@ Acesse `http://localhost` após iniciar os serviços.
 
 Documentação completa: `http://localhost:8000/api/docs`
 
+Todas as rotas (exceto `/api/health`) exigem o header `X-API-Key: <API_ACCESS_KEY>`.
+O dashboard pede a chave na primeira visita e a guarda apenas no navegador do operador.
+
 Principais endpoints:
 
 ```
@@ -186,8 +194,8 @@ open http://localhost:5555
 
 ## Segurança e LGPD
 
-- Credenciais criptografadas com Fernet (AES-128-CBC + HMAC-SHA256)
-- Tokens JWT com expiração configurável
+- Controle de acesso à API por chave (`X-API-Key`), fail-closed em produção
+- Utilitário Fernet (AES-128-CBC + HMAC-SHA256) para segredos persistidos
 - Validação de tipos de arquivo (bloqueio de executáveis)
 - Logs de auditoria completos com retenção configurável
 - Sem armazenamento de senhas em texto plano
@@ -201,10 +209,22 @@ OUTLOOK_CLIENT_SECRET      # Azure App Secret
 OUTLOOK_TENANT_ID          # Azure Tenant ID
 OUTLOOK_EMAIL_ADDRESS      # E-mail a monitorar
 ANTHROPIC_API_KEY          # Claude API
+API_ACCESS_KEY             # Chave do header X-API-Key
 WHATSAPP_TO_NUMBER         # Seu número WhatsApp
 TWILIO_ACCOUNT_SID         # Twilio Account SID
 TWILIO_AUTH_TOKEN          # Twilio Auth Token
 WHATSAPP_PHONE_NUMBER      # Número Twilio WhatsApp
+```
+
+## Testes e Migrações
+
+```bash
+# Testes automatizados do backend
+cd backend && pip install -r requirements.txt pytest && pytest -q
+
+# Migrações de banco (Alembic) — as tabelas também são criadas na inicialização
+docker compose exec backend alembic revision --autogenerate -m "descricao"
+docker compose exec backend alembic upgrade head
 ```
 
 ## Tecnologias
@@ -212,7 +232,7 @@ WHATSAPP_PHONE_NUMBER      # Número Twilio WhatsApp
 | Categoria | Tecnologia |
 |-----------|-----------|
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 |
-| IA | Claude (Anthropic) claude-sonnet-4-6 |
+| IA | Claude (Anthropic) — padrão `claude-opus-5-5`, configurável em `CLAUDE_MODEL` |
 | Fila | Celery 5, Redis 7 |
 | Banco | PostgreSQL 16 |
 | Frontend | Next.js 14, TailwindCSS, Recharts |

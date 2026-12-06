@@ -15,10 +15,21 @@ logger = structlog.get_logger(__name__)
 
 def run_async(coro):
     """Executa coroutine em contexto síncrono do Celery."""
+    from app.db.database import engine
+
+    async def _runner():
+        try:
+            return await coro
+        finally:
+            # Cada tarefa usa um event loop novo; conexões asyncpg do pool ficam
+            # presas ao loop que as criou. Descartá-las evita o erro
+            # "attached to a different loop" na execução seguinte.
+            await engine.dispose()
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        return loop.run_until_complete(coro)
+        return loop.run_until_complete(_runner())
     finally:
         loop.close()
 

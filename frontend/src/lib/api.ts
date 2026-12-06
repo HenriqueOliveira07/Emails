@@ -1,8 +1,44 @@
-import axios from "axios";
+import axios, { type InternalAxiosRequestConfig } from "axios";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 export const api = axios.create({ baseURL: BASE + "/api" });
+
+// Controle de acesso: a chave (API_ACCESS_KEY do backend) fica só no navegador
+// do operador, nunca no bundle. Em 401 o painel pede a chave e repete a chamada.
+const KEY_STORAGE = "emailMonitorApiKey";
+
+function readKey(): string | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage.getItem(KEY_STORAGE) : null;
+  } catch {
+    return null;
+  }
+}
+
+api.interceptors.request.use((config) => {
+  const key = readKey();
+  if (key) config.headers.set("X-API-Key", key);
+  return config;
+});
+
+api.interceptors.response.use(undefined, async (error) => {
+  const cfg = error.config as (InternalAxiosRequestConfig & { _retried?: boolean }) | undefined;
+  if (error.response?.status === 401 && typeof window !== "undefined" && cfg && !cfg._retried) {
+    const key = window.prompt("Informe a chave de acesso da API (API_ACCESS_KEY):");
+    if (key) {
+      try {
+        window.localStorage.setItem(KEY_STORAGE, key);
+      } catch {
+        /* armazenamento indisponível: usa só nesta chamada */
+      }
+      cfg._retried = true;
+      cfg.headers.set("X-API-Key", key);
+      return api.request(cfg);
+    }
+  }
+  return Promise.reject(error);
+});
 
 export interface EmailItem {
   id: number;
