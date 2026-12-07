@@ -15,19 +15,24 @@ import aiofiles
 import structlog
 
 from app.config import settings
+from app.utils.file_utils import to_local
 
 logger = structlog.get_logger(__name__)
 
 ALLOWED_EXTENSIONS = {
     ".pdf", ".xlsx", ".xls", ".docx", ".doc",
     ".csv", ".zip", ".jpg", ".jpeg", ".png",
-    ".gif", ".xml", ".txt",
+    ".gif", ".xml", ".txt", ".bmp", ".tif", ".tiff", ".webp",
 }
 
 DANGEROUS_EXTENSIONS = {
     ".exe", ".bat", ".cmd", ".sh", ".ps1", ".vbs",
     ".js", ".jar", ".msi", ".scr", ".pif", ".com",
+    ".hta", ".lnk", ".wsf", ".cpl", ".dll", ".iso", ".docm", ".xlsm", ".pptm",
 }
+
+# Assinaturas binárias de executáveis (detecta arquivo disfarçado com extensão inocente)
+EXECUTABLE_MAGIC = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"#!")
 
 
 class AttachmentHandler:
@@ -40,7 +45,7 @@ class AttachmentHandler:
 
     def _build_path(self, email_data: Dict[str, Any]) -> Path:
         """Constrói o caminho de destino: /base/YYYY/MM/DD/Remetente/"""
-        received_at: datetime = email_data.get("received_at") or datetime.now(timezone.utc)
+        received_at: datetime = to_local(email_data.get("received_at"))
         sender_email: str = email_data.get("sender_email", "desconhecido")
         sender_name: str = email_data.get("sender_name", "")
 
@@ -89,10 +94,18 @@ class AttachmentHandler:
 
     def _is_extension_allowed(self, filename: str) -> Tuple[bool, str]:
         """Verifica se a extensão é permitida e não é perigosa."""
-        ext = Path(filename).suffix.lower()
-        if ext in DANGEROUS_EXTENSIONS:
-            return False, f"Extensão perigosa: {ext}"
+        suffixes = [s.lower() for s in Path(filename).suffixes]
+        ext = suffixes[-1] if suffixes else ""
+        if any(s in DANGEROUS_EXTENSIONS for s in suffixes):
+            return False, f"Extensão perigosa: {''.join(suffixes)}"
+        if ext not in ALLOWED_EXTENSIONS:
+            return False, f"Tipo de arquivo não permitido: {ext or '(sem extensão)'}"
         return True, ""
+
+    @staticmethod
+    def _looks_executable(content: bytes) -> bool:
+        """Detecta executáveis disfarçados pela assinatura binária."""
+        return any(content.startswith(sig) for sig in EXECUTABLE_MAGIC)
 
     def _get_content_bytes(self, attachment: Dict[str, Any]) -> Optional[bytes]:
         """Extrai o conteúdo binário de um anexo da Graph API."""
@@ -136,6 +149,10 @@ class AttachmentHandler:
             allowed, reason = self._is_extension_allowed(original_name)
             if not allowed:
                 logger.warning("attachment_blocked", filename=original_name, reason=reason)
+                continue
+
+            if self._looks_executable(content):
+                logger.warning("attachment_blocked", filename=original_name, reason="assinatura executável")
                 continue
 
             safe_name = self._sanitize_filename(original_name)

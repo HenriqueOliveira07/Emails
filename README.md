@@ -184,6 +184,22 @@ docker compose up -d --scale celery-worker=3
 open http://localhost:5555
 ```
 
+## Testes e Migrações
+
+```bash
+# Testes unitários (classificação, formato WhatsApp, anexos)
+docker compose exec backend sh -c "pip install pytest && pytest -q tests"
+
+# Migrações versionadas (Alembic) — opcional; o backend também cria as tabelas no boot
+docker compose exec backend alembic revision --autogenerate -m "inicial"
+docker compose exec backend alembic upgrade head
+```
+
+Observações:
+- Horários das notificações e pastas de anexos usam `TIMEZONE` (padrão `America/Sao_Paulo`).
+- Anexos são aceitos apenas por lista de permissão (PDF, XLSX/XLS, DOCX/DOC, CSV, ZIP, XML, TXT, imagens); extensões perigosas, duplas extensões (`.pdf.exe`) e executáveis disfarçados (assinatura `MZ`/`ELF`) são bloqueados.
+- Sem `ANTHROPIC_API_KEY`, a classificação cai automaticamente para regras de palavras-chave.
+
 ## Segurança e LGPD
 
 - Credenciais criptografadas com Fernet (AES-128-CBC + HMAC-SHA256)
@@ -212,7 +228,7 @@ WHATSAPP_PHONE_NUMBER      # Número Twilio WhatsApp
 | Categoria | Tecnologia |
 |-----------|-----------|
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2.0 |
-| IA | Claude (Anthropic) claude-sonnet-4-6 |
+| IA | Claude (Anthropic) claude-sonnet-5-5 |
 | Fila | Celery 5, Redis 7 |
 | Banco | PostgreSQL 16 |
 | Frontend | Next.js 14, TailwindCSS, Recharts |

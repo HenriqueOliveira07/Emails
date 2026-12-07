@@ -126,7 +126,7 @@ class Settings(BaseSettings):
         description="Chave da API da Anthropic (Claude)",
     )
     CLAUDE_MODEL: str = Field(
-        default="claude-sonnet-4-6",
+        default="claude-sonnet-5-5",
         description="Modelo Claude a usar para classificação",
     )
     CLAUDE_MAX_TOKENS: int = 1024
@@ -142,6 +142,10 @@ class Settings(BaseSettings):
     # -------------------------------------------------------------------------
     # Configurações de Processamento
     # -------------------------------------------------------------------------
+    TIMEZONE: str = Field(
+        default="America/Sao_Paulo",
+        description="Fuso horário usado em notificações e na organização de pastas",
+    )
     CHECK_INTERVAL_SECONDS: int = Field(
         default=60,
         description="Intervalo de verificação de novos e-mails em segundos",

@@ -74,7 +74,11 @@ class AIClassifier:
     """Classifica e-mails usando Claude API com structured output via tool_use."""
 
     def __init__(self) -> None:
-        self._client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+        self._client = (
+            anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+            if settings.ANTHROPIC_API_KEY
+            else None
+        )
 
     def classify_email(self, email_data: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -103,6 +107,10 @@ Corpo:
 
 Classifique este e-mail."""
 
+        if self._client is None:
+            logger.warning("claude_api_key_missing_using_fallback")
+            return self._fallback_classification(email_data)
+
         try:
             response = self._client.messages.create(
                 model=settings.CLAUDE_MODEL,
@@ -125,7 +133,7 @@ Classifique este e-mail."""
                     )
                     return result
 
-        except anthropic.APIError as e:
+        except Exception as e:  # rede, timeout, rate limit, resposta inválida
             logger.error("claude_api_error", error=str(e))
 
         return self._fallback_classification(email_data)
@@ -181,7 +189,7 @@ Classifique este e-mail."""
 
     def summarize_pdf(self, pdf_text: str) -> str:
         """Gera um resumo de texto extraído de PDF."""
-        if not pdf_text or len(pdf_text) < 50:
+        if self._client is None or not pdf_text or len(pdf_text) < 50:
             return ""
         trimmed = pdf_text[:4000]
         try:
@@ -196,12 +204,13 @@ Classifique este e-mail."""
                 }],
             )
             return response.content[0].text if response.content else ""
-        except anthropic.APIError:
+        except Exception as e:
+            logger.error("claude_pdf_summary_error", error=str(e))
             return ""
 
     def extract_invoice_data(self, text: str) -> Dict[str, Any]:
         """Extrai dados estruturados de boletos e notas fiscais."""
-        if not text:
+        if self._client is None or not text:
             return {}
         trimmed = text[:3000]
         extract_tool = {
@@ -234,6 +243,6 @@ Classifique este e-mail."""
             for block in response.content:
                 if block.type == "tool_use":
                     return block.input
-        except anthropic.APIError:
-            pass
+        except Exception as e:
+            logger.error("claude_invoice_extract_error", error=str(e))
         return {}

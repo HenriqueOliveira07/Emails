@@ -61,3 +61,17 @@ def human_readable_size(size_bytes: int) -> str:
             return f"{size_bytes:.1f} {unit}"
         size_bytes /= 1024
     return f"{size_bytes:.1f} PB"
+
+
+def to_local(dt: "datetime | None" = None) -> "datetime":
+    """Converte um datetime (UTC ou naive=UTC) para o fuso configurado em settings.TIMEZONE."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    from app.config import settings
+
+    if dt is None:
+        dt = datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(ZoneInfo(settings.TIMEZONE))

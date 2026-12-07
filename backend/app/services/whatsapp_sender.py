@@ -9,8 +9,11 @@ import httpx
 import structlog
 
 from app.config import settings
+from app.utils.file_utils import to_local
 
 logger = structlog.get_logger(__name__)
+
+PRIORITY_DISPLAY = {"CRITICO": "CRÍTICO", "ALTO": "ALTO", "MEDIO": "MÉDIO", "BAIXO": "BAIXO"}
 
 PRIORITY_LABELS = {
     "CRITICO": "🔴 CRÍTICO",
@@ -30,17 +33,15 @@ class WhatsAppSender:
     def format_message(self, email_data: Dict[str, Any], ai_result: Dict[str, Any]) -> str:
         """Formata a mensagem de notificação no padrão corporativo."""
         priority_raw = ai_result.get("priority", "BAIXO")
-        priority_label = PRIORITY_LABELS.get(priority_raw, f"[{priority_raw}]")
 
         sender_name = email_data.get("sender_name", "")
         sender_email = email_data.get("sender_email", "")
         remetente = f"{sender_name} <{sender_email}>" if sender_name else sender_email
 
         received_at: Optional[datetime] = email_data.get("received_at")
-        if isinstance(received_at, datetime):
-            horario = received_at.astimezone(timezone.utc).strftime("%d/%m/%Y %H:%M")
-        else:
-            horario = datetime.now().strftime("%d/%m/%Y %H:%M")
+        horario = to_local(received_at if isinstance(received_at, datetime) else None).strftime(
+            "%d/%m/%Y %H:%M"
+        )
 
         subject = email_data.get("subject", "(Sem assunto)")
         summary = ai_result.get("summary", email_data.get("body_preview", ""))[:400]
@@ -51,7 +52,7 @@ class WhatsAppSender:
         category = ai_result.get("category", "Geral")
 
         lines = [
-            f"[{priority_raw}]",
+            f"[{PRIORITY_DISPLAY.get(priority_raw, priority_raw)}]",
             "Novo e-mail importante recebido",
             "",
             f"Remetente: {remetente}",
