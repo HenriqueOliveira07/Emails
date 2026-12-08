@@ -153,6 +153,22 @@ POST /api/settings/trigger-summary # Enviar resumo diário
                     └── nf_12345.xml
 ```
 
+**Política de anexos:** só são salvos PDF, XLSX/XLS, DOCX/DOC, CSV, ZIP, imagens (JPG/PNG/GIF), XML e TXT.
+São bloqueados: extensões perigosas (inclusive duplas, ex. `boleto.pdf.exe`), macros (`.docm`/`.xlsm`),
+e arquivos cujo conteúdo real não bate com a extensão (ex. um executável renomeado para `.pdf`).
+
+**Boletos e notas fiscais:** de PDFs, imagens (OCR) e XML de NF-e são extraídos automaticamente
+linha digitável, chave da NF-e, CNPJs, valor e vencimento (campo `invoice_data` do anexo).
+
+**Confiabilidade:** cada e-mail é processado em um savepoint próprio. Se um falhar, só ele é desfeito
+e continua *não lido* no Outlook para ser reprocessado no próximo ciclo.
+
+## Testes
+
+```bash
+cd backend && pip install -r requirements.txt && pytest -q
+```
+
 ## Prioridades
 
 | Nível | Cor | Exemplos | WhatsApp |

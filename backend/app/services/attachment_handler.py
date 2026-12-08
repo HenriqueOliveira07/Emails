@@ -15,6 +15,7 @@ import aiofiles
 import structlog
 
 from app.config import settings
+from app.utils.invoice_extractor import extract_from_nfe_xml, extract_from_text
 
 logger = structlog.get_logger(__name__)
 
@@ -27,6 +28,27 @@ ALLOWED_EXTENSIONS = {
 DANGEROUS_EXTENSIONS = {
     ".exe", ".bat", ".cmd", ".sh", ".ps1", ".vbs",
     ".js", ".jar", ".msi", ".scr", ".pif", ".com",
+    ".hta", ".lnk", ".dll", ".docm", ".xlsm", ".iso",
+}
+
+# Assinaturas de executáveis que não devem aparecer em nenhum tipo permitido.
+_EXECUTABLE_MAGIC = (
+    b"MZ",              # Windows PE (.exe/.dll)
+    b"\x7fELF",         # Linux ELF
+    b"\xca\xfe\xba\xbe",  # Mach-O / Java class
+    b"#!",              # script com shebang
+)
+
+# Assinatura esperada para tipos binários (prefixos aceitos).
+_EXPECTED_MAGIC = {
+    ".pdf": (b"%PDF",),
+    ".zip": (b"PK\x03\x04", b"PK\x05\x06"),
+    ".xlsx": (b"PK\x03\x04",),
+    ".docx": (b"PK\x03\x04",),
+    ".png": (b"\x89PNG",),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+    ".gif": (b"GIF87a", b"GIF89a"),
 }
 
 
@@ -87,11 +109,26 @@ class AttachmentHandler:
             counter += 1
         return new_name
 
-    def _is_extension_allowed(self, filename: str) -> Tuple[bool, str]:
-        """Verifica se a extensão é permitida e não é perigosa."""
-        ext = Path(filename).suffix.lower()
-        if ext in DANGEROUS_EXTENSIONS:
-            return False, f"Extensão perigosa: {ext}"
+    @staticmethod
+    def _is_extension_allowed(filename: str) -> Tuple[bool, str]:
+        """Aceita apenas extensões da lista permitida; bloqueia perigosas e duplas (ex.: nota.pdf.exe)."""
+        suffixes = [s.lower() for s in Path(filename).suffixes]
+        if any(s in DANGEROUS_EXTENSIONS for s in suffixes):
+            return False, "Extensão perigosa"
+        ext = suffixes[-1] if suffixes else ""
+        if ext not in ALLOWED_EXTENSIONS:
+            return False, f"Tipo não permitido: {ext or 'sem extensão'}"
+        return True, ""
+
+    @staticmethod
+    def _check_content(filename: str, content: bytes) -> Tuple[bool, str]:
+        """Confere o conteúdo real do arquivo contra a extensão declarada."""
+        head = content[:8]
+        if head.startswith(_EXECUTABLE_MAGIC):
+            return False, "Conteúdo executável disfarçado"
+        expected = _EXPECTED_MAGIC.get(Path(filename).suffix.lower())
+        if expected and not head.startswith(expected):
+            return False, "Conteúdo não corresponde à extensão"
         return True, ""
 
     def _get_content_bytes(self, attachment: Dict[str, Any]) -> Optional[bytes]:
@@ -134,6 +171,8 @@ class AttachmentHandler:
                 continue
 
             allowed, reason = self._is_extension_allowed(original_name)
+            if allowed:
+                allowed, reason = self._check_content(original_name, content)
             if not allowed:
                 logger.warning("attachment_blocked", filename=original_name, reason=reason)
                 continue
@@ -152,8 +191,12 @@ class AttachmentHandler:
 
             if ext == ".pdf":
                 pdf_text = self._extract_pdf_text(file_path)
+                invoice_data = extract_from_text(pdf_text)
             elif ext in {".jpg", ".jpeg", ".png", ".gif"}:
                 ocr_text = self._ocr_image(file_path)
+                invoice_data = extract_from_text(ocr_text)
+            elif ext == ".xml":
+                invoice_data = extract_from_nfe_xml(content)
 
             logger.info(
                 "attachment_saved",
