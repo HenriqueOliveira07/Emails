@@ -17,8 +17,18 @@ def run_async(coro):
     """Executa coroutine em contexto síncrono do Celery."""
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+
+    async def _runner():
+        from app.db.database import engine
+        try:
+            return await coro
+        finally:
+            # Conexões do pool ficam presas ao event loop que as criou;
+            # descarta-as para que a próxima tarefa (novo loop) não falhe.
+            await engine.dispose()
+
     try:
-        return loop.run_until_complete(coro)
+        return loop.run_until_complete(_runner())
     finally:
         loop.close()
 
