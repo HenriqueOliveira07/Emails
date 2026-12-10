@@ -4,6 +4,7 @@ Suporta Twilio e Meta (WhatsApp Business API direta).
 """
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
@@ -20,6 +21,15 @@ PRIORITY_LABELS = {
 }
 
 
+# Rótulo exibido no cabeçalho da mensagem (formato: "[CRÍTICO]").
+PRIORITY_DISPLAY = {
+    "CRITICO": "CRÍTICO",
+    "ALTO": "ALTO",
+    "MEDIO": "MÉDIO",
+    "BAIXO": "BAIXO",
+}
+
+
 class WhatsAppSender:
     """Envia notificações via WhatsApp."""
 
@@ -30,7 +40,8 @@ class WhatsAppSender:
     def format_message(self, email_data: Dict[str, Any], ai_result: Dict[str, Any]) -> str:
         """Formata a mensagem de notificação no padrão corporativo."""
         priority_raw = ai_result.get("priority", "BAIXO")
-        priority_label = PRIORITY_LABELS.get(priority_raw, f"[{priority_raw}]")
+        priority_display = PRIORITY_DISPLAY.get(priority_raw, priority_raw)
+        local_tz = ZoneInfo(settings.TIMEZONE)
 
         sender_name = email_data.get("sender_name", "")
         sender_email = email_data.get("sender_email", "")
@@ -38,9 +49,11 @@ class WhatsAppSender:
 
         received_at: Optional[datetime] = email_data.get("received_at")
         if isinstance(received_at, datetime):
-            horario = received_at.astimezone(timezone.utc).strftime("%d/%m/%Y %H:%M")
+            if received_at.tzinfo is None:
+                received_at = received_at.replace(tzinfo=timezone.utc)
+            horario = received_at.astimezone(local_tz).strftime("%d/%m/%Y %H:%M")
         else:
-            horario = datetime.now().strftime("%d/%m/%Y %H:%M")
+            horario = datetime.now(local_tz).strftime("%d/%m/%Y %H:%M")
 
         subject = email_data.get("subject", "(Sem assunto)")
         summary = ai_result.get("summary", email_data.get("body_preview", ""))[:400]
@@ -51,7 +64,7 @@ class WhatsAppSender:
         category = ai_result.get("category", "Geral")
 
         lines = [
-            f"[{priority_raw}]",
+            f"[{priority_display}]",
             "Novo e-mail importante recebido",
             "",
             f"Remetente: {remetente}",

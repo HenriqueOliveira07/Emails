@@ -49,6 +49,8 @@ AIClassifier (Claude) ──► Prioridade + Resumo
       └── PostgreSQL ──► Registro completo + Logs
 ```
 
+Fluxograma detalhado (Mermaid): [docs/FLUXOGRAMA.md](docs/FLUXOGRAMA.md)
+
 ## Pré-requisitos
 
 - Docker e Docker Compose v2+
@@ -182,6 +184,18 @@ docker compose up -d --scale celery-worker=3
 
 # Ver tarefas no Flower
 open http://localhost:5555
+```
+
+## Testes
+
+```bash
+cd backend
+pip install -r requirements.txt pytest
+pytest tests                       # testes unitários (anexos, WhatsApp, classificação)
+
+# Teste de integração do ciclo completo contra PostgreSQL real:
+export TEST_DATABASE_URL=postgresql+asyncpg://usuario@localhost:5432/emails_test
+DATABASE_URL=$TEST_DATABASE_URL pytest tests/test_worker_cycle.py
 ```
 
 ## Segurança e LGPD

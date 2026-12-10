@@ -14,12 +14,24 @@ logger = structlog.get_logger(__name__)
 
 
 def run_async(coro):
-    """Executa coroutine em contexto síncrono do Celery."""
+    """Executa coroutine em contexto síncrono do Celery.
+
+    Cada execução cria um event loop novo. As conexões do pool do engine
+    assíncrono ficam presas ao loop em que foram abertas, então o pool é
+    descartado ao final de cada execução para que a próxima tarefa no mesmo
+    processo worker não reutilize conexões de um loop já fechado.
+    """
+    from app.db.database import engine
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
         return loop.run_until_complete(coro)
     finally:
+        try:
+            loop.run_until_complete(engine.dispose())
+        except Exception as e:  # pragma: no cover - apenas log
+            logger.warning("engine_dispose_failed", error=str(e))
         loop.close()
 
 
@@ -78,6 +90,7 @@ async def _check_new_emails_async() -> Dict[str, Any]:
 
         for raw in raw_emails:
             email_start = time.monotonic()
+            savepoint = await db.begin_nested()
             try:
                 parsed = reader.parse_email(raw)
                 message_id = parsed["message_id"]
@@ -87,19 +100,16 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     select(EmailRecord).where(EmailRecord.message_id == message_id)
                 )
                 if existing.scalar_one_or_none():
+                    await savepoint.commit()
                     continue
 
                 # Classificar com IA
                 ai_result = classifier.classify_email(parsed)
 
-                # Marcar como lido no Outlook
-                try:
-                    await reader.mark_as_read(message_id)
-                except Exception:
-                    pass
-
                 if ai_result.get("is_spam"):
                     await log_svc.log_email_ignored(message_id, parsed["sender_email"], "spam")
+                    await savepoint.commit()
+                    await _mark_read_safely(reader, message_id)
                     stats["emails_ignored"] += 1
                     continue
 
@@ -207,11 +217,28 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     ai_result.get("priority", ""),
                     duration_ms,
                 )
+                await savepoint.commit()
                 stats["emails_processed"] += 1
 
+                # Só marca como lido depois de persistido com sucesso: se o
+                # processamento falhar, o e-mail continua não lido e é
+                # reprocessado no próximo ciclo.
+                await _mark_read_safely(reader, message_id)
+
             except Exception as e:
+                # Desfaz apenas as alterações deste e-mail, preservando os
+                # demais já processados no mesmo ciclo.
+                if savepoint.is_active:
+                    await savepoint.rollback()
                 logger.error("email_processing_error", error=str(e))
                 stats["errors"] += 1
+                try:
+                    await log_svc.log_error(
+                        "email_processing", type(e).__name__, str(e),
+                        {"message_id": raw.get("id", "")},
+                    )
+                except Exception:
+                    pass
 
         await db.commit()
 
@@ -229,6 +256,14 @@ async def _check_new_emails_async() -> Dict[str, Any]:
     await whatsapp.close()
     logger.info("cycle_done", **stats)
     return stats
+
+
+async def _mark_read_safely(reader, message_id: str) -> None:
+    """Marca o e-mail como lido no Outlook sem interromper o ciclo em caso de falha."""
+    try:
+        await reader.mark_as_read(message_id)
+    except Exception as e:
+        logger.warning("mark_as_read_failed", message_id=message_id, error=str(e))
 
 
 @celery_app.task(name="app.workers.tasks.send_daily_summary")
