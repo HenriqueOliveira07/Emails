@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import httpx
+from zoneinfo import ZoneInfo
 import structlog
 
 from app.config import settings
@@ -18,6 +19,16 @@ PRIORITY_LABELS = {
     "MEDIO": "🟡 MÉDIO",
     "BAIXO": "🟢 BAIXO",
 }
+
+
+PRIORITY_DISPLAY = {"CRITICO": "CRÍTICO", "ALTO": "ALTO", "MEDIO": "MÉDIO", "BAIXO": "BAIXO"}
+
+
+def _local_tz():
+    try:
+        return ZoneInfo(settings.APP_TIMEZONE)
+    except Exception:  # noqa: BLE001
+        return timezone.utc
 
 
 class WhatsAppSender:
@@ -38,9 +49,11 @@ class WhatsAppSender:
 
         received_at: Optional[datetime] = email_data.get("received_at")
         if isinstance(received_at, datetime):
-            horario = received_at.astimezone(timezone.utc).strftime("%d/%m/%Y %H:%M")
+            if received_at.tzinfo is None:
+                received_at = received_at.replace(tzinfo=timezone.utc)
+            horario = received_at.astimezone(_local_tz()).strftime("%d/%m/%Y %H:%M")
         else:
-            horario = datetime.now().strftime("%d/%m/%Y %H:%M")
+            horario = datetime.now(_local_tz()).strftime("%d/%m/%Y %H:%M")
 
         subject = email_data.get("subject", "(Sem assunto)")
         summary = ai_result.get("summary", email_data.get("body_preview", ""))[:400]
@@ -51,7 +64,7 @@ class WhatsAppSender:
         category = ai_result.get("category", "Geral")
 
         lines = [
-            f"[{priority_raw}]",
+            f"[{PRIORITY_DISPLAY.get(priority_raw, priority_raw)}]",
             "Novo e-mail importante recebido",
             "",
             f"Remetente: {remetente}",
@@ -66,9 +79,11 @@ class WhatsAppSender:
         if action_required and action_desc:
             lines += ["", f"Ação necessária: {action_desc}"]
 
-        if has_attachments:
-            count_str = f"{attachment_count} arquivo(s)" if attachment_count else "arquivos"
+        if has_attachments or attachment_count:
+            count_str = f"{attachment_count} arquivo(s)" if attachment_count else "sim"
             lines += ["", f"Anexos: {count_str}"]
+        else:
+            lines += ["", "Anexos: nenhum"]
 
         return "\n".join(lines)
 

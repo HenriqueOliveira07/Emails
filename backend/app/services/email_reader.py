@@ -2,7 +2,7 @@
 Leitura de e-mails via Microsoft Graph API com autenticação MSAL.
 """
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -94,8 +94,16 @@ class OutlookEmailReader:
         """Busca e-mails não lidos da caixa de entrada."""
         user = settings.OUTLOOK_EMAIL_ADDRESS
         url = f"{GRAPH_BASE}/users/{user}/mailFolders/inbox/messages"
+        if settings.MARK_AS_READ:
+            # Modo legado: apenas não lidos (o sistema marca como lido após processar)
+            odata_filter = "isRead eq false"
+        else:
+            # Janela de tempo: não altera o estado de leitura do usuário.
+            # Duplicatas são descartadas pelo message_id único no banco.
+            since = datetime.now(timezone.utc) - timedelta(minutes=settings.FETCH_LOOKBACK_MINUTES)
+            odata_filter = f"receivedDateTime ge {since.strftime('%Y-%m-%dT%H:%M:%SZ')}"
         params = {
-            "$filter": "isRead eq false",
+            "$filter": odata_filter,
             "$orderby": "receivedDateTime desc",
             "$top": max_emails,
             "$select": (

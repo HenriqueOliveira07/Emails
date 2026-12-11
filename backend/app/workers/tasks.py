@@ -20,7 +20,14 @@ def run_async(coro):
     try:
         return loop.run_until_complete(coro)
     finally:
+        # As conexões do pool asyncpg ficam presas ao loop que as criou.
+        # Descartá-las evita "attached to a different loop" na próxima tarefa.
+        from app.db.database import engine
+        loop.run_until_complete(engine.dispose())
         loop.close()
+
+
+CHECK_LOCK_KEY = "email_monitor:check_new_emails:lock"
 
 
 @celery_app.task(
@@ -36,7 +43,23 @@ def check_new_emails(self) -> Dict[str, Any]:
     Tarefa principal: busca e-mails novos, classifica com IA,
     salva anexos e envia notificações WhatsApp.
     """
-    return run_async(_check_new_emails_async())
+    import redis
+
+    from app.config import settings
+
+    # Evita ciclos sobrepostos quando um ciclo demora mais que o intervalo do beat
+    client = redis.Redis.from_url(settings.REDIS_URL)
+    lock = client.lock(CHECK_LOCK_KEY, timeout=360, blocking=False)
+    if not lock.acquire(blocking=False):
+        logger.info("check_skipped_previous_cycle_running")
+        return {"skipped": True, "reason": "ciclo anterior ainda em execução"}
+    try:
+        return run_async(_check_new_emails_async())
+    finally:
+        try:
+            lock.release()
+        except Exception:  # noqa: BLE001 - lock pode ter expirado
+            pass
 
 
 async def _check_new_emails_async() -> Dict[str, Any]:
@@ -78,27 +101,44 @@ async def _check_new_emails_async() -> Dict[str, Any]:
 
         for raw in raw_emails:
             email_start = time.monotonic()
+            # Savepoint por e-mail: uma falha não invalida a sessão dos demais
+            savepoint = await db.begin_nested()
+            message_id = ""
             try:
                 parsed = reader.parse_email(raw)
                 message_id = parsed["message_id"]
 
                 # Verificar duplicata
                 existing = await db.execute(
-                    select(EmailRecord).where(EmailRecord.message_id == message_id)
+                    select(EmailRecord.id).where(EmailRecord.message_id == message_id)
                 )
                 if existing.scalar_one_or_none():
+                    await savepoint.commit()
                     continue
 
                 # Classificar com IA
                 ai_result = classifier.classify_email(parsed)
 
-                # Marcar como lido no Outlook
-                try:
-                    await reader.mark_as_read(message_id)
-                except Exception:
-                    pass
-
                 if ai_result.get("is_spam"):
+                    # Registra o spam para não reclassificar (e pagar IA) a cada ciclo
+                    db.add(EmailRecord(
+                        message_id=message_id,
+                        subject=parsed["subject"],
+                        sender_email=parsed["sender_email"],
+                        sender_name=parsed["sender_name"],
+                        recipients=parsed["recipients"],
+                        body_preview=parsed["body_preview"][:500],
+                        full_body="",
+                        received_at=parsed["received_at"],
+                        processed_at=datetime.now(timezone.utc),
+                        priority=PriorityLevel.LOW,
+                        category=ai_result.get("category", "Spam/Newsletter"),
+                        ai_summary="",
+                        keywords_found=[],
+                        is_spam=True,
+                        processing_time_ms=(time.monotonic() - email_start) * 1000,
+                    ))
+                    await savepoint.commit()
                     await log_svc.log_email_ignored(message_id, parsed["sender_email"], "spam")
                     stats["emails_ignored"] += 1
                     continue
@@ -207,11 +247,24 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     ai_result.get("priority", ""),
                     duration_ms,
                 )
+                await savepoint.commit()
                 stats["emails_processed"] += 1
 
+                # Marcar como lido somente após sucesso (e só se configurado)
+                if settings.MARK_AS_READ:
+                    try:
+                        await reader.mark_as_read(message_id)
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("mark_as_read_failed", message_id=message_id, error=str(e))
+
             except Exception as e:
-                logger.error("email_processing_error", error=str(e))
+                await savepoint.rollback()
+                logger.error("email_processing_error", message_id=message_id, error=str(e))
                 stats["errors"] += 1
+                try:
+                    await log_svc.log_error("email_processing", type(e).__name__, str(e), {"message_id": message_id})
+                except Exception:  # noqa: BLE001
+                    pass
 
         await db.commit()
 

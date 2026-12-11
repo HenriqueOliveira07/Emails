@@ -2,7 +2,12 @@ import axios from "axios";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
-export const api = axios.create({ baseURL: BASE + "/api" });
+const TOKEN = process.env.NEXT_PUBLIC_API_TOKEN || "";
+
+export const api = axios.create({
+  baseURL: BASE + "/api",
+  headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {},
+});
 
 export interface EmailItem {
   id: number;

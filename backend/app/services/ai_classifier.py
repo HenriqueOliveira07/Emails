@@ -2,6 +2,7 @@
 Classificação inteligente de e-mails usando Claude API.
 """
 import json
+import re
 from typing import Any, Dict, List, Optional
 
 import anthropic
@@ -127,17 +128,32 @@ Classifique este e-mail."""
 
         except anthropic.APIError as e:
             logger.error("claude_api_error", error=str(e))
+        except Exception as e:  # noqa: BLE001 - nunca derrubar o pipeline por falha da IA
+            logger.error("claude_unexpected_error", error=str(e))
 
         return self._fallback_classification(email_data)
+
+    @staticmethod
+    def _match_keywords(text: str, keywords: List[str]) -> List[str]:
+        """Casa palavras-chave por palavra inteira (evita 'sos' em 'processos')."""
+        found = []
+        for kw in keywords:
+            pattern = r"(?<!\w)" + re.escape(kw.lower()) + r"(?!\w)"
+            if re.search(pattern, text):
+                found.append(kw.lower())
+        return list(dict.fromkeys(found))
 
     def _fallback_classification(self, email_data: Dict[str, Any]) -> Dict[str, Any]:
         """Classificação por palavras-chave caso a API falhe."""
         text = (
             (email_data.get("subject", "") + " " + email_data.get("body_preview", "")).lower()
         )
+        sender = (email_data.get("sender_email", "") or "").lower()
 
-        spam_kws = [kw.lower() for kw in settings.SPAM_KEYWORDS]
-        if any(kw in text for kw in spam_kws):
+        sender_is_automated = any(
+            marker in sender for marker in ("noreply", "no-reply", "donotreply", "newsletter", "mailer-daemon")
+        )
+        if sender_is_automated or self._match_keywords(text, settings.SPAM_KEYWORDS):
             return {
                 "priority": "BAIXO",
                 "category": "Spam/Newsletter",
@@ -148,13 +164,9 @@ Classifique este e-mail."""
                 "action_description": "",
             }
 
-        critical_kws = [kw.lower() for kw in settings.PRIORITY_CRITICAL_KEYWORDS]
-        high_kws = [kw.lower() for kw in settings.PRIORITY_HIGH_KEYWORDS]
-        medium_kws = [kw.lower() for kw in settings.PRIORITY_MEDIUM_KEYWORDS]
-
-        found_critical = [kw for kw in critical_kws if kw in text]
-        found_high = [kw for kw in high_kws if kw in text]
-        found_medium = [kw for kw in medium_kws if kw in text]
+        found_critical = self._match_keywords(text, settings.PRIORITY_CRITICAL_KEYWORDS)
+        found_high = self._match_keywords(text, settings.PRIORITY_HIGH_KEYWORDS)
+        found_medium = self._match_keywords(text, settings.PRIORITY_MEDIUM_KEYWORDS)
 
         if found_critical:
             priority = "CRITICO"
@@ -169,11 +181,15 @@ Classifique este e-mail."""
             priority = "BAIXO"
             keywords = []
 
+        # Importância "high" marcada pelo remetente eleva em um nível
+        if email_data.get("importance") == "high":
+            priority = {"BAIXO": "MEDIO", "MEDIO": "ALTO", "ALTO": "CRITICO"}.get(priority, priority)
+
         return {
             "priority": priority,
             "category": "Geral",
-            "summary": email_data.get("body_preview", "")[:300],
-            "keywords_found": keywords,
+            "summary": (email_data.get("body_preview", "") or "")[:300],
+            "keywords_found": keywords + [k for k in found_high + found_medium if k not in keywords],
             "is_spam": False,
             "action_required": priority in ("CRITICO", "ALTO"),
             "action_description": "",

@@ -224,3 +224,33 @@ WHATSAPP_PHONE_NUMBER      # Número Twilio WhatsApp
 ---
 
 Desenvolvido para ambiente corporativo — escalável, seguro e pronto para produção.
+
+## Segurança de acesso à API
+
+Todas as rotas (exceto `/api/health`) exigem o token definido em `API_ACCESS_TOKEN`:
+
+```bash
+openssl rand -hex 32   # gere e coloque em API_ACCESS_TOKEN no .env
+curl -H "Authorization: Bearer $API_ACCESS_TOKEN" http://localhost/api/dashboard/stats
+```
+
+- Em `ENVIRONMENT=production` sem token configurado, a API responde `503` (falha segura).
+- O painel recebe o token no build (`NEXT_PUBLIC_API_TOKEN`, preenchido pelo `docker-compose.yml`). Como ele fica visível no navegador, publique o painel apenas na rede interna/VPN ou atrás de SSO.
+
+## Comportamento da caixa de entrada
+
+- `MARK_AS_READ=false` (padrão): o sistema **não altera** o estado "não lido" dos seus e-mails. Ele busca as mensagens recebidas nos últimos `FETCH_LOOKBACK_MINUTES` e descarta duplicatas pelo `message_id` no banco.
+- `MARK_AS_READ=true`: busca apenas não lidos e marca como lido **somente após** o e-mail ser salvo com sucesso (falhas não fazem mensagens "sumirem").
+- Spam/newsletters são registrados com `is_spam=true` para não serem reclassificados (nem cobrados na API da IA) a cada ciclo.
+- Ciclos não se sobrepõem: um lock no Redis impede que um ciclo lento rode em paralelo com o próximo.
+- Horários nas mensagens do WhatsApp usam `APP_TIMEZONE` (padrão `America/Sao_Paulo`).
+
+## Testes
+
+```bash
+cd backend
+pip install -r requirements.txt
+pytest -q
+```
+
+Os testes usam SQLite temporário e simulam Outlook e WhatsApp — cobrem classificação, formato da mensagem, organização/renomeação de anexos, bloqueio de extensões perigosas, autenticação da API e um ciclo completo idempotente (sem reenvio de notificações).
