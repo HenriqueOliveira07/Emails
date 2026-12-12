@@ -224,3 +224,8 @@ WHATSAPP_PHONE_NUMBER      # Número Twilio WhatsApp
 ---
 
 Desenvolvido para ambiente corporativo — escalável, seguro e pronto para produção.
+
+## Documentação adicional
+
+- [Arquitetura corporativa e fluxograma operacional](docs/ARQUITETURA.md)
+- Testes: `cd backend && pip install -r requirements-dev.txt && pytest -q`
