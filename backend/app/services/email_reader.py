@@ -2,7 +2,7 @@
 Leitura de e-mails via Microsoft Graph API com autenticação MSAL.
 """
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -41,9 +41,9 @@ class MSALAuthenticator:
 
         self._token = result["access_token"]
         expires_in = result.get("expires_in", 3600)
-        self._token_expiry = datetime.now(timezone.utc).replace(
-            second=datetime.now(timezone.utc).second + expires_in
-        )
+        # Bug anterior: usava .replace(second=...+expires_in), que lança
+        # ValueError (segundo fora de 0..59) e quebrava toda autenticação.
+        self._token_expiry = datetime.now(timezone.utc) + timedelta(seconds=int(expires_in))
         logger.info("msal_token_acquired", expires_in=expires_in)
         return self._token
 
@@ -160,3 +160,18 @@ class OutlookEmailReader:
 
     async def close(self) -> None:
         await self._client.aclose()
+
+
+def get_email_reader():
+    """
+    Retorna o leitor de e-mail conforme EMAIL_PROVIDER:
+      - "outlook" (padrão): Microsoft Graph API (Outlook 365)
+      - "imap" / "gmail":   IMAP genérico (Gmail usa imap.gmail.com + senha de app)
+    Todos expõem a mesma interface: get_new_emails, parse_email,
+    get_attachments, mark_as_read, close.
+    """
+    provider = (settings.EMAIL_PROVIDER or "outlook").lower()
+    if provider in ("imap", "gmail"):
+        from app.services.imap_reader import IMAPEmailReader
+        return IMAPEmailReader()
+    return OutlookEmailReader()

@@ -49,6 +49,26 @@ AIClassifier (Claude) ──► Prioridade + Resumo
       └── PostgreSQL ──► Registro completo + Logs
 ```
 
+> Diagramas completos (arquitetura corporativa e fluxograma operacional em Mermaid): [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md)
+
+## Provedores de e-mail
+
+Defina `EMAIL_PROVIDER` no `.env`:
+
+| Valor | Fonte | Variáveis |
+|---|---|---|
+| `outlook` (padrão) | Outlook 365 via Microsoft Graph | `OUTLOOK_*` |
+| `gmail` | Gmail via IMAP (ative IMAP e gere uma *senha de app*) | `IMAP_USERNAME`, `IMAP_PASSWORD` |
+| `imap` | Qualquer servidor IMAP/SSL | `IMAP_HOST`, `IMAP_PORT`, `IMAP_USERNAME`, `IMAP_PASSWORD`, `IMAP_FOLDER` |
+
+## Testes
+
+```bash
+cd backend
+pip install -r requirements.txt -r requirements-dev.txt
+pytest -q
+```
+
 ## Pré-requisitos
 
 - Docker e Docker Compose v2+

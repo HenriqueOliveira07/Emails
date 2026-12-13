@@ -62,6 +62,19 @@ class Settings(BaseSettings):
     )
 
     # -------------------------------------------------------------------------
+    # Provedor de e-mail
+    # -------------------------------------------------------------------------
+    EMAIL_PROVIDER: str = Field(
+        default="outlook",
+        description="Provedor de leitura: 'outlook' (Graph API), 'imap' ou 'gmail'",
+    )
+    IMAP_HOST: str = Field(default="", description="Servidor IMAP (gmail: imap.gmail.com)")
+    IMAP_PORT: int = Field(default=993, description="Porta IMAP SSL")
+    IMAP_USERNAME: str = Field(default="", description="Usuário IMAP")
+    IMAP_PASSWORD: str = Field(default="", description="Senha / senha de app IMAP")
+    IMAP_FOLDER: str = Field(default="INBOX", description="Pasta monitorada")
+
+    # -------------------------------------------------------------------------
     # Microsoft Outlook / Graph API
     # -------------------------------------------------------------------------
     OUTLOOK_CLIENT_ID: str = Field(

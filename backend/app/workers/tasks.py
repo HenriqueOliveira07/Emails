@@ -44,7 +44,7 @@ async def _check_new_emails_async() -> Dict[str, Any]:
     from app.db.database import AsyncSessionLocal
     from app.models.email import EmailRecord, EmailAttachment, PriorityLevel
     from app.models.notification import NotificationLog, NotificationChannel, NotificationStatus
-    from app.services.email_reader import OutlookEmailReader
+    from app.services.email_reader import get_email_reader
     from app.services.ai_classifier import AIClassifier
     from app.services.whatsapp_sender import WhatsAppSender
     from app.services.attachment_handler import AttachmentHandler
@@ -60,7 +60,7 @@ async def _check_new_emails_async() -> Dict[str, Any]:
         "errors": 0,
     }
 
-    reader = OutlookEmailReader()
+    reader = get_email_reader()
     classifier = AIClassifier()
     whatsapp = WhatsAppSender()
     att_handler = AttachmentHandler()
@@ -87,20 +87,24 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     select(EmailRecord).where(EmailRecord.message_id == message_id)
                 )
                 if existing.scalar_one_or_none():
+                    # Já persistido em ciclo anterior (ex.: falha ao marcar como lido)
+                    try:
+                        await reader.mark_as_read(message_id)
+                    except Exception:
+                        pass
                     continue
 
                 # Classificar com IA
                 ai_result = classifier.classify_email(parsed)
 
-                # Marcar como lido no Outlook
-                try:
-                    await reader.mark_as_read(message_id)
-                except Exception:
-                    pass
-
                 if ai_result.get("is_spam"):
                     await log_svc.log_email_ignored(message_id, parsed["sender_email"], "spam")
                     stats["emails_ignored"] += 1
+                    await db.commit()
+                    try:
+                        await reader.mark_as_read(message_id)
+                    except Exception as e:
+                        logger.warning("mark_as_read_failed", error=str(e))
                     continue
 
                 # Processar anexos
@@ -208,8 +212,16 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     duration_ms,
                 )
                 stats["emails_processed"] += 1
+                # Commit por e-mail: uma falha isolada não descarta o lote inteiro
+                await db.commit()
+                # Só marca como lido após persistir — falhas são reprocessadas no próximo ciclo
+                try:
+                    await reader.mark_as_read(message_id)
+                except Exception as e:
+                    logger.warning("mark_as_read_failed", error=str(e))
 
             except Exception as e:
+                await db.rollback()
                 logger.error("email_processing_error", error=str(e))
                 stats["errors"] += 1
 
