@@ -20,6 +20,10 @@ def run_async(coro):
     try:
         return loop.run_until_complete(coro)
     finally:
+        # Conexões asyncpg ficam presas ao loop que as criou; descarta o pool
+        # para que a próxima execução (novo loop) não reutilize conexões órfãs.
+        from app.db.database import engine
+        loop.run_until_complete(engine.dispose())
         loop.close()
 
 
