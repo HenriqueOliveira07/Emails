@@ -186,6 +186,7 @@ open http://localhost:5555
 
 ## Segurança e LGPD
 
+- Controle de acesso: todos os endpoints `/api/*` (exceto `/api/health`) exigem o header `X-API-Key` igual a `API_KEY` do `.env` (comparação em tempo constante). Sem `API_KEY`, a API fica aberta — use só em desenvolvimento. A chave é embutida no build do painel; se o painel for exposto fora da rede interna, proteja-o com SSO/VPN no nginx
 - Credenciais criptografadas com Fernet (AES-128-CBC + HMAC-SHA256)
 - Tokens JWT com expiração configurável
 - Validação de tipos de arquivo (bloqueio de executáveis)
@@ -193,9 +194,18 @@ open http://localhost:5555
 - Sem armazenamento de senhas em texto plano
 - Conexões PostgreSQL com pool e timeout
 
+## Testes
+
+```bash
+cd backend
+pip install -r requirements.txt -r requirements-dev.txt
+pytest -q
+```
+
 ## Variáveis de Ambiente Obrigatórias
 
 ```
+API_KEY                    # Chave da API REST / painel (openssl rand -hex 32)
 OUTLOOK_CLIENT_ID          # Azure App Registration
 OUTLOOK_CLIENT_SECRET      # Azure App Secret
 OUTLOOK_TENANT_ID          # Azure Tenant ID

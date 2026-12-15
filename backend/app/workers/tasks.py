@@ -209,9 +209,14 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                 )
                 stats["emails_processed"] += 1
 
+                # Commit por e-mail: uma falha posterior não descarta os anteriores
+                await db.commit()
+
             except Exception as e:
                 logger.error("email_processing_error", error=str(e))
                 stats["errors"] += 1
+                # Sessão fica inválida após erro de flush; descarta só este e-mail
+                await db.rollback()
 
         await db.commit()
 
