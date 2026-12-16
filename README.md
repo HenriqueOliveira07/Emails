@@ -184,8 +184,36 @@ docker compose up -d --scale celery-worker=3
 open http://localhost:5555
 ```
 
+## Migrações de Banco (Alembic)
+
+A URL do banco é lida de `DATABASE_URL` (não fica no `alembic.ini`).
+
+```bash
+# Aplicar migrações
+docker compose exec backend alembic upgrade head
+
+# Banco já criado antes pelo create_all da inicialização? Marque como atualizado:
+docker compose exec backend alembic stamp head
+
+# Gerar nova migração após alterar modelos
+docker compose exec backend alembic revision --autogenerate -m "descricao"
+```
+
+## Testes
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+Cobrem a classificação por palavras-chave (fallback quando a Claude API falha),
+a organização de anexos por data/remetente, a renomeação sem duplicidade e o
+bloqueio de extensões fora da lista permitida.
+
 ## Segurança e LGPD
 
+- Anexos: apenas extensões da lista permitida são salvas (PDF, XLS/XLSX, DOC/DOCX, CSV, ZIP, XML, TXT e imagens); executáveis, HTML e Office com macro são bloqueados e registrados em log
 - Credenciais criptografadas com Fernet (AES-128-CBC + HMAC-SHA256)
 - Tokens JWT com expiração configurável
 - Validação de tipos de arquivo (bloqueio de executáveis)
