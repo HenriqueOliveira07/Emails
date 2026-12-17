@@ -49,6 +49,10 @@ AIClassifier (Claude) ──► Prioridade + Resumo
       └── PostgreSQL ──► Registro completo + Logs
 ```
 
+## Documentação complementar
+
+- [Arquitetura corporativa, fluxograma operacional e modelo de dados](docs/ARQUITETURA.md)
+
 ## Pré-requisitos
 
 - Docker e Docker Compose v2+
@@ -183,6 +187,23 @@ docker compose up -d --scale celery-worker=3
 # Ver tarefas no Flower
 open http://localhost:5555
 ```
+
+## Migrações e Testes
+
+```bash
+# Migrações do banco (Alembic)
+docker compose exec backend alembic upgrade head
+
+# Testes automatizados (pipeline completo com integrações simuladas, sem Docker)
+cd backend
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+Os testes cobrem: ciclo completo (classificação → anexos → WhatsApp → banco),
+não reprocessamento de e-mails, rollback quando uma integração falha (o e-mail
+permanece não lido e é reprocessado), formato da mensagem WhatsApp e bloqueio de
+anexos perigosos/disfarçados.
 
 ## Segurança e LGPD
 

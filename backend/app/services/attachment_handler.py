@@ -21,8 +21,11 @@ logger = structlog.get_logger(__name__)
 ALLOWED_EXTENSIONS = {
     ".pdf", ".xlsx", ".xls", ".docx", ".doc",
     ".csv", ".zip", ".jpg", ".jpeg", ".png",
-    ".gif", ".xml", ".txt",
+    ".gif", ".webp", ".bmp", ".tif", ".tiff", ".xml", ".txt",
 }
+
+# Assinaturas binárias de executáveis (bloqueia arquivos disfarçados, ex.: nota.pdf.exe renomeado)
+EXECUTABLE_SIGNATURES = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"#!")
 
 DANGEROUS_EXTENSIONS = {
     ".exe", ".bat", ".cmd", ".sh", ".ps1", ".vbs",
@@ -92,7 +95,14 @@ class AttachmentHandler:
         ext = Path(filename).suffix.lower()
         if ext in DANGEROUS_EXTENSIONS:
             return False, f"Extensão perigosa: {ext}"
+        if ext not in ALLOWED_EXTENSIONS:
+            return False, f"Extensão não permitida: {ext or '(sem extensão)'}"
         return True, ""
+
+    @staticmethod
+    def _looks_executable(content: bytes) -> bool:
+        """Detecta executáveis pelo conteúdo, independentemente da extensão."""
+        return content.startswith(EXECUTABLE_SIGNATURES)
 
     def _get_content_bytes(self, attachment: Dict[str, Any]) -> Optional[bytes]:
         """Extrai o conteúdo binário de um anexo da Graph API."""
@@ -136,6 +146,12 @@ class AttachmentHandler:
             allowed, reason = self._is_extension_allowed(original_name)
             if not allowed:
                 logger.warning("attachment_blocked", filename=original_name, reason=reason)
+                continue
+
+            if self._looks_executable(content):
+                logger.warning(
+                    "attachment_blocked", filename=original_name, reason="conteúdo executável"
+                )
                 continue
 
             safe_name = self._sanitize_filename(original_name)
