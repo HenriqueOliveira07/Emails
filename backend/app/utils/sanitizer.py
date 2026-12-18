@@ -45,11 +45,16 @@ def sanitize_email_address(email: str) -> Optional[str]:
     return None
 
 
-def is_spam_sender(sender_email: str, spam_patterns: list[str]) -> bool:
-    """Verifica se o remetente corresponde a padrões de spam."""
+DEFAULT_SPAM_SENDER_PATTERNS = ["noreply", "no-reply", "donotreply", "newsletter", "marketing", "bulk"]
+
+
+def is_spam_sender(sender_email: str, spam_patterns: Optional[list[str]] = None) -> bool:
+    """Verifica se o remetente corresponde a padrões de spam (padrões padrão + personalizados)."""
+    if not sender_email:
+        return False
     sender_lower = sender_email.lower()
-    spam_domains = ["noreply", "no-reply", "donotreply", "newsletter", "marketing", "bulk"]
-    for pattern in spam_domains:
+    patterns = DEFAULT_SPAM_SENDER_PATTERNS + [p.lower() for p in (spam_patterns or []) if p]
+    for pattern in patterns:
         if pattern in sender_lower:
             return True
     return False
