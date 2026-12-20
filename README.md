@@ -224,3 +224,11 @@ WHATSAPP_PHONE_NUMBER      # Número Twilio WhatsApp
 ---
 
 Desenvolvido para ambiente corporativo — escalável, seguro e pronto para produção.
+
+## Testes
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
