@@ -71,7 +71,7 @@ class FakeClassifier:
                 "keywords_found": [], "is_spam": False, "action_required": False}
 
     def extract_invoice_data(self, t):
-        return {}
+        return {"tipo": "boleto", "valor": "100,00"}
 
     def summarize_pdf(self, t):
         return ""
@@ -110,6 +110,16 @@ def test_full_cycle(monkeypatch, tmp_path):
     monkeypatch.setattr(ac, "AIClassifier", FakeClassifier)
     monkeypatch.setattr(ws, "WhatsAppSender", FakeWhatsApp)
 
+    from app.services.attachment_handler import AttachmentHandler
+    real_save = AttachmentHandler.save_attachments
+
+    async def save_with_text(self, parsed, raw):
+        saved = await real_save(self, parsed, raw)
+        for a in saved:
+            a["pdf_text"] = "Boleto bancário " * 10
+        return saved
+    monkeypatch.setattr(AttachmentHandler, "save_attachments", save_with_text)
+
     from app.workers.tasks import _check_new_emails_async
 
     import app.models  # noqa: F401  (registra tabelas no metadata)
@@ -130,6 +140,14 @@ def test_full_cycle(monkeypatch, tmp_path):
     assert FakeWhatsApp.sent == ["m1"]                 # só CRÍTICO/ALTO
     assert set(FakeReader.marked) == {"m1", "m2", "m3", "m4"}
     assert (tmp_path / "2026" / "05" / "26" / "financeiro" / "boleto.pdf").exists()
+
+    # Dados extraídos do boleto chegam ao banco
+    async def stored_invoice():
+        from sqlalchemy import select
+        from app.models.email import EmailAttachment
+        async with database.AsyncSessionLocal() as db:
+            return (await db.execute(select(EmailAttachment.invoice_data))).scalar()
+    assert asyncio.run(stored_invoice())["tipo"] == "boleto"
 
     # Segunda execução: nada duplicado
     stats2 = asyncio.run(_check_new_emails_async())

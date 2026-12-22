@@ -1,0 +1,46 @@
+"""Regressões que os testes com serviços simulados não detectavam."""
+import os
+
+import pytest
+
+
+def test_msal_token_is_acquired_and_cached(monkeypatch):
+    import app.services.email_reader as er
+
+    calls = []
+
+    class FakeApp:
+        def __init__(self, **kwargs):
+            pass
+
+        def acquire_token_for_client(self, scopes):
+            calls.append(scopes)
+            return {"access_token": "tok", "expires_in": 3599}
+
+    monkeypatch.setattr(er.msal, "ConfidentialClientApplication", FakeApp)
+    auth = er.MSALAuthenticator()
+    assert auth.get_token() == "tok"
+    assert auth.get_token() == "tok"
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL não definido")
+def test_db_works_across_celery_task_loops(monkeypatch):
+    """Cada tarefa Celery usa um event loop novo; o pool não pode vazar entre eles."""
+    import app.db.database as database
+    from app.config import settings
+    from app.workers.tasks import run_async
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    engine = create_async_engine(
+        os.environ["TEST_DATABASE_URL"], pool_size=settings.DATABASE_POOL_SIZE, pool_pre_ping=True
+    )
+    monkeypatch.setattr(database, "engine", engine)
+    monkeypatch.setattr(database, "AsyncSessionLocal", async_sessionmaker(engine))
+
+    async def query():
+        async with database.AsyncSessionLocal() as db:
+            return (await db.execute(text("select 1"))).scalar()
+
+    assert [run_async(query()) for _ in range(3)] == [1, 1, 1]

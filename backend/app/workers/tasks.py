@@ -14,11 +14,22 @@ logger = structlog.get_logger(__name__)
 
 
 def run_async(coro):
-    """Executa coroutine em contexto síncrono do Celery."""
+    """Executa coroutine em contexto síncrono do Celery.
+
+    Cada tarefa usa um event loop novo, e conexões asyncpg ficam presas ao loop
+    em que foram abertas; por isso o pool é descartado antes de fechar o loop.
+    """
+    async def _run():
+        from app.db import database
+        try:
+            return await coro
+        finally:
+            await database.engine.dispose()
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        return loop.run_until_complete(coro)
+        return loop.run_until_complete(_run())
     finally:
         loop.close()
 
@@ -88,6 +99,9 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     select(EmailRecord).where(EmailRecord.message_id == message_id)
                 )
                 if existing.scalar_one_or_none():
+                    # Já persistido, mas a marcação como lido falhou antes: tenta de novo
+                    # para que ele não ocupe o lote dos próximos ciclos
+                    await reader.mark_as_read(message_id)
                     continue
 
                 # Pré-filtro determinístico (bloqueados / newsletters) sem gastar IA
@@ -123,6 +137,17 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                         attachments_data = await att_handler.save_attachments(parsed, raw_attachments)
                     except Exception as e:
                         logger.warning("attachment_processing_failed", error=str(e))
+
+                # Resumo inteligente de PDFs + extração de boletos/NF
+                for att in attachments_data:
+                    text = att.get("pdf_text") or att.get("ocr_text")
+                    if text and len(text) > 50:
+                        try:
+                            att["invoice_data"] = classifier.extract_invoice_data(text)
+                            if att.get("pdf_text"):
+                                att["invoice_data"]["resumo"] = classifier.summarize_pdf(text)
+                        except Exception as e:
+                            logger.warning("attachment_ai_failed", error=str(e))
 
                 # Mapeamento de prioridade
                 priority_map = {
@@ -178,17 +203,6 @@ async def _check_new_emails_async() -> Dict[str, Any]:
                     await log_svc.log_attachment_saved(
                         email_record.id, att["filename"], att["file_path"], att["file_size"]
                     )
-
-                # Resumo inteligente de PDFs + extração de boletos/NF
-                for att in attachments_data:
-                    text = att.get("pdf_text") or att.get("ocr_text")
-                    if text and len(text) > 50:
-                        try:
-                            att["invoice_data"] = classifier.extract_invoice_data(text)
-                            if att.get("pdf_text"):
-                                att["invoice_data"]["resumo"] = classifier.summarize_pdf(text)
-                        except Exception as e:
-                            logger.warning("attachment_ai_failed", error=str(e))
 
                 # Enviar WhatsApp conforme prioridade mínima configurada
                 whatsapp_sent = False
