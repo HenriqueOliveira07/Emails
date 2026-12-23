@@ -50,7 +50,33 @@ def check_new_emails(self) -> Dict[str, Any]:
     return run_async(_check_new_emails_async())
 
 
+# Identificador arbitrário do advisory lock do ciclo de leitura
+CYCLE_LOCK_ID = 7_301_001
+
+
 async def _check_new_emails_async() -> Dict[str, Any]:
+    """Executa um ciclo, garantindo que só um rode por vez.
+
+    O Beat dispara a cada 60 s, mas um ciclo pode durar minutos: sem a trava, dois
+    workers leriam os mesmos não lidos e enviariam o WhatsApp em duplicidade.
+    O advisory lock é da conexão, então some sozinho se o worker morrer.
+    """
+    from app.db import database
+    from sqlalchemy import text
+
+    async with database.engine.connect() as conn:
+        conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+        params = {"id": CYCLE_LOCK_ID}
+        if not (await conn.execute(text("SELECT pg_try_advisory_lock(:id)"), params)).scalar():
+            logger.info("cycle_skipped_already_running")
+            return {"skipped": True}
+        try:
+            return await _run_cycle()
+        finally:
+            await conn.execute(text("SELECT pg_advisory_unlock(:id)"), params)
+
+
+async def _run_cycle() -> Dict[str, Any]:
     from app.config import settings
     from app.db.database import AsyncSessionLocal
     from app.models.email import EmailRecord, EmailAttachment, PriorityLevel

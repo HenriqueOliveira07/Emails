@@ -193,3 +193,34 @@ def _serialize_email(e: EmailRecord) -> Dict[str, Any]:
         "action_required": e.action_required,
         "processing_time_ms": e.processing_time_ms,
     }
+
+
+@router.get("/attachments")
+async def get_recent_attachments(
+    limit: int = 100, db: AsyncSession = Depends(get_db)
+) -> List[Dict[str, Any]]:
+    """Últimos anexos salvos, com remetente e assunto do e-mail de origem."""
+    limit = max(1, min(limit, 500))
+    result = await db.execute(
+        select(EmailAttachment, EmailRecord.sender_email, EmailRecord.subject)
+        .join(EmailRecord, EmailRecord.id == EmailAttachment.email_id)
+        .order_by(EmailAttachment.saved_at.desc())
+        .limit(limit)
+    )
+    return [
+        {
+            "id": a.id,
+            "email_id": a.email_id,
+            "filename": a.filename,
+            "original_filename": a.original_filename,
+            "file_path": a.file_path,
+            "file_size": a.file_size,
+            "file_type": a.file_type,
+            "saved_at": a.saved_at.isoformat() if a.saved_at else None,
+            "is_malicious": a.is_malicious,
+            "has_ai_summary": bool(a.ai_summary),
+            "sender_email": sender,
+            "subject": subject,
+        }
+        for a, sender, subject in result.all()
+    ]

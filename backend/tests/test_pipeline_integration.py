@@ -153,3 +153,19 @@ def test_full_cycle(monkeypatch, tmp_path):
     stats2 = asyncio.run(_check_new_emails_async())
     assert stats2["emails_processed"] == 0
     assert FakeWhatsApp.sent == ["m1"]
+
+    # Ciclos simultâneos: só um roda, sem WhatsApp duplicado
+    asyncio.run(reset())
+    FakeWhatsApp.sent.clear()
+    real_fetch = FakeReader.get_new_emails
+
+    async def slow_fetch(self, max_emails=25):
+        await asyncio.sleep(0.3)
+        return await real_fetch(self, max_emails)
+    monkeypatch.setattr(FakeReader, "get_new_emails", slow_fetch)
+
+    async def overlap():
+        return await asyncio.gather(_check_new_emails_async(), _check_new_emails_async())
+    results = asyncio.run(overlap())
+    assert sum(1 for r in results if r.get("skipped")) == 1
+    assert FakeWhatsApp.sent == ["m1"]

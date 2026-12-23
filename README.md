@@ -274,3 +274,10 @@ WHATSAPP_PHONE_NUMBER      # Número Twilio WhatsApp
 ---
 
 Desenvolvido para ambiente corporativo — escalável, seguro e pronto para produção.
+
+## Antes de colocar em produção
+
+- **O monitoramento roda no seu servidor** (`docker compose up -d`), não na Routine do Claude: a Routine não executa a cada minuto nem mantém o serviço no ar.
+- **E-mails processados são marcados como lidos** no Outlook, inclusive newsletters ignoradas. Só mensagens não lidas são analisadas.
+- **WhatsApp:** fora da janela de 24 h desde a sua última mensagem ao número remetente, Meta e Twilio só entregam *templates* aprovados. O sistema envia texto livre, então alertas fora dessa janela podem ser recusados.
+- **Ciclos não se sobrepõem:** uma trava no PostgreSQL garante um ciclo por vez.
