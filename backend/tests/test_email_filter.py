@@ -52,3 +52,10 @@ def test_outlook_high_importance_bumps_medium():
 def test_should_notify_respects_minimum():
     assert ef.should_notify("CRITICO") and ef.should_notify("ALTO")
     assert not ef.should_notify("MEDIO") and not ef.should_notify("BAIXO")
+
+
+def test_automatic_system_alerts_reach_the_ai():
+    for headers in ({"auto-submitted": "auto-generated"}, {"x-auto-response-suppress": "All"}):
+        assert ef.pre_filter({"sender_email": "zabbix@empresa.com", "headers": headers}) == (False, "")
+    ignore, _ = ef.pre_filter({"sender_email": "x@y.com", "headers": {"auto-submitted": "auto-replied"}})
+    assert ignore

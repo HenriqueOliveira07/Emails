@@ -2,55 +2,74 @@
 Classificação inteligente de e-mails usando Claude API.
 """
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import anthropic
 import structlog
 
 from app.config import settings
+from app.utils.sanitizer import html_to_text
 
 logger = structlog.get_logger(__name__)
 
-CLASSIFICATION_TOOL = {
-    "name": "classificar_email",
-    "description": "Classifica e resume um e-mail corporativo em português",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "priority": {
-                "type": "string",
-                "enum": ["CRITICO", "ALTO", "MEDIO", "BAIXO"],
-                "description": "Nível de prioridade do e-mail",
-            },
-            "category": {
-                "type": "string",
-                "description": "Categoria do e-mail (ex: Pagamento, Contrato, Suporte, Alerta Operacional)",
-            },
-            "summary": {
-                "type": "string",
-                "description": "Resumo objetivo em 2-3 frases do conteúdo principal",
-            },
-            "keywords_found": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "Palavras-chave críticas encontradas no e-mail",
-            },
-            "is_spam": {
-                "type": "boolean",
-                "description": "True se for spam, newsletter, resposta automática ou marketing",
-            },
-            "action_required": {
-                "type": "boolean",
-                "description": "True se o e-mail exige ação imediata do destinatário",
-            },
-            "action_description": {
-                "type": "string",
-                "description": "Descrição breve da ação necessária, se houver",
-            },
+CLASSIFICATION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "priority": {
+            "type": "string",
+            "enum": ["CRITICO", "ALTO", "MEDIO", "BAIXO"],
+            "description": "Nível de prioridade do e-mail",
         },
-        "required": ["priority", "category", "summary", "keywords_found", "is_spam", "action_required"],
+        "category": {
+            "type": "string",
+            "description": "Categoria do e-mail (ex: Pagamento, Contrato, Suporte, Alerta Operacional)",
+        },
+        "summary": {
+            "type": "string",
+            "description": "Resumo objetivo em 2-3 frases do conteúdo principal",
+        },
+        "keywords_found": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Palavras-chave críticas encontradas no e-mail",
+        },
+        "is_spam": {
+            "type": "boolean",
+            "description": "True se for spam, newsletter, resposta automática ou marketing",
+        },
+        "action_required": {
+            "type": "boolean",
+            "description": "True se o e-mail exige ação imediata do destinatário",
+        },
+        "action_description": {
+            "type": "string",
+            "description": "Descrição breve da ação necessária, se houver",
+        },
     },
+    "required": [
+        "priority", "category", "summary", "keywords_found",
+        "is_spam", "action_required", "action_description",
+    ],
+    "additionalProperties": False,
 }
+
+FINANCIAL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "tipo": {"type": "string", "enum": ["boleto", "nota_fiscal", "contrato", "outro"]},
+        "valor": {"type": "string"},
+        "vencimento": {"type": "string"},
+        "emitente": {"type": "string"},
+        "numero_documento": {"type": "string"},
+        "cnpj_cpf": {"type": "string"},
+    },
+    "required": ["tipo"],
+    "additionalProperties": False,
+}
+
+# O raciocínio do modelo também consome max_tokens: um teto baixo corta a resposta
+MIN_MAX_TOKENS = 4096
+MAX_BODY_CHARS = 12_000
 
 SYSTEM_PROMPT = """Você é um assistente especializado em classificar e-mails corporativos brasileiros.
 
@@ -71,10 +90,32 @@ Responda sempre em português."""
 
 
 class AIClassifier:
-    """Classifica e-mails usando Claude API com structured output via tool_use."""
+    """Classifica e-mails usando Claude API com saída estruturada."""
 
     def __init__(self) -> None:
         self._client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+
+    def _ask(self, prompt: str, system: str = "", schema: Optional[Dict[str, Any]] = None) -> str:
+        """Chama o Claude e devolve só o texto da resposta.
+
+        Usa output_config em vez de tool_choice forçado, que os modelos atuais
+        recusam com HTTP 400. Vai em extra_body porque o SDK fixado não o conhece.
+        """
+        output_config: Dict[str, Any] = {"effort": "low"}
+        if schema:
+            output_config["format"] = {"type": "json_schema", "schema": schema}
+        kwargs: Dict[str, Any] = {"system": system} if system else {}
+        response = self._client.messages.create(
+            model=settings.CLAUDE_MODEL,
+            max_tokens=max(settings.CLAUDE_MAX_TOKENS, MIN_MAX_TOKENS),
+            messages=[{"role": "user", "content": prompt}],
+            extra_body={"output_config": output_config},
+            **kwargs,
+        )
+        if response.stop_reason != "end_turn":
+            raise ValueError(f"resposta incompleta: stop_reason={response.stop_reason}")
+        # A resposta pode começar com blocos de raciocínio (thinking)
+        return "".join(b.text for b in response.content if b.type == "text")
 
     def classify_email(self, email_data: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -86,8 +127,9 @@ class AIClassifier:
         subject = email_data.get("subject", "(Sem assunto)")
         sender = email_data.get("sender_email", "")
         sender_name = email_data.get("sender_name", "")
-        body = email_data.get("body_preview", "") or email_data.get("full_body", "")
-        body_trimmed = body[:3000] if body else ""
+        # bodyPreview da Graph API tem só 255 caracteres: a IA precisa do corpo completo
+        body = html_to_text(email_data.get("full_body") or "") or email_data.get("body_preview") or ""
+        body_trimmed = body[:MAX_BODY_CHARS]
         has_attachments = email_data.get("has_attachments", False)
         importance = email_data.get("importance", "normal")
 
@@ -104,29 +146,18 @@ Corpo:
 Classifique este e-mail."""
 
         try:
-            response = self._client.messages.create(
-                model=settings.CLAUDE_MODEL,
-                max_tokens=settings.CLAUDE_MAX_TOKENS,
-                system=SYSTEM_PROMPT,
-                tools=[CLASSIFICATION_TOOL],
-                tool_choice={"type": "any"},
-                messages=[{"role": "user", "content": user_message}],
+            result = json.loads(self._ask(user_message, SYSTEM_PROMPT, CLASSIFICATION_SCHEMA))
+            logger.info(
+                "email_classified",
+                sender=sender,
+                subject=subject[:60],
+                priority=result["priority"],
+                is_spam=result["is_spam"],
             )
-
-            for block in response.content:
-                if block.type == "tool_use" and block.name == "classificar_email":
-                    result = block.input
-                    logger.info(
-                        "email_classified",
-                        sender=sender,
-                        subject=subject[:60],
-                        priority=result.get("priority"),
-                        is_spam=result.get("is_spam"),
-                    )
-                    return result
-
-        except anthropic.APIError as e:
-            logger.error("claude_api_error", error=str(e))
+            return result
+        except (anthropic.APIError, ValueError, KeyError) as e:
+            # Continua por palavras-chave, mas em nível de erro: a IA está fora do ar
+            logger.error("claude_classification_failed", error=str(e))
 
         return self._fallback_classification(email_data)
 
@@ -185,18 +216,11 @@ Classifique este e-mail."""
             return ""
         trimmed = pdf_text[:4000]
         try:
-            response = self._client.messages.create(
-                model=settings.CLAUDE_MODEL,
-                max_tokens=512,
-                messages=[{
-                    "role": "user",
-                    "content": (
-                        f"Resuma em até 3 frases objetivas o seguinte documento corporativo:\n\n{trimmed}"
-                    ),
-                }],
+            return self._ask(
+                f"Resuma em até 3 frases objetivas o seguinte documento corporativo:\n\n{trimmed}"
             )
-            return response.content[0].text if response.content else ""
-        except anthropic.APIError:
+        except (anthropic.APIError, ValueError) as e:
+            logger.warning("pdf_summary_failed", error=str(e))
             return ""
 
     def extract_invoice_data(self, text: str) -> Dict[str, Any]:
@@ -204,36 +228,13 @@ Classifique este e-mail."""
         if not text:
             return {}
         trimmed = text[:3000]
-        extract_tool = {
-            "name": "extrair_dados_financeiros",
-            "description": "Extrai dados de boletos e notas fiscais",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "tipo": {"type": "string", "enum": ["boleto", "nota_fiscal", "contrato", "outro"]},
-                    "valor": {"type": "string"},
-                    "vencimento": {"type": "string"},
-                    "emitente": {"type": "string"},
-                    "numero_documento": {"type": "string"},
-                    "cnpj_cpf": {"type": "string"},
-                },
-                "required": ["tipo"],
-            },
-        }
         try:
-            response = self._client.messages.create(
-                model=settings.CLAUDE_MODEL,
-                max_tokens=512,
-                tools=[extract_tool],
-                tool_choice={"type": "any"},
-                messages=[{
-                    "role": "user",
-                    "content": f"Extraia os dados financeiros deste documento:\n\n{trimmed}",
-                }],
+            return json.loads(
+                self._ask(
+                    f"Extraia os dados financeiros deste documento:\n\n{trimmed}",
+                    schema=FINANCIAL_SCHEMA,
+                )
             )
-            for block in response.content:
-                if block.type == "tool_use":
-                    return block.input
-        except anthropic.APIError:
-            pass
-        return {}
+        except (anthropic.APIError, ValueError) as e:
+            logger.warning("invoice_extraction_failed", error=str(e))
+            return {}

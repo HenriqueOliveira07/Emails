@@ -11,9 +11,20 @@ class HTMLStripper(HTMLParser):
         super().__init__()
         self.reset()
         self._parts: list[str] = []
+        self._skip: str | None = None
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        # Conteúdo de CSS/JS não é texto do e-mail
+        if tag in ("style", "script"):
+            self._skip = tag
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self._skip:
+            self._skip = None
 
     def handle_data(self, d: str) -> None:
-        self._parts.append(d)
+        if self._skip is None:
+            self._parts.append(d)
 
     def get_text(self) -> str:
         return " ".join(self._parts)

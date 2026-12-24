@@ -2,7 +2,7 @@
 Pré-filtro determinístico executado ANTES da IA e ajuste de prioridade DEPOIS dela.
 
 - Ignora remetentes bloqueados e newsletters (cabeçalhos List-Unsubscribe, Precedence: bulk,
-  Auto-Submitted) sem gastar chamadas à Claude API.
+  Auto-Submitted: auto-replied) sem gastar chamadas à Claude API.
 - Garante prioridade mínima ALTO para remetentes VIP.
 - Eleva a prioridade de mensagens críticas recebidas fora do horário comercial
   e de e-mails marcados como "importância alta" no Outlook.
@@ -19,8 +19,9 @@ BULK_HEADERS = {
     "list-unsubscribe": None,
     "list-id": None,
     "precedence": {"bulk", "list", "junk"},
-    "auto-submitted": {"auto-generated", "auto-replied", "auto-notified"},
-    "x-auto-response-suppress": None,
+    # Só respostas automáticas (férias etc.). "auto-generated" e X-Auto-Response-Suppress
+    # também marcam alertas de monitoramento, boletos e avisos de sistema: a IA decide.
+    "auto-submitted": {"auto-replied"},
 }
 
 

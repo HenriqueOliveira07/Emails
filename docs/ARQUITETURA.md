@@ -62,7 +62,7 @@ flowchart TD
     C --> D{message_id já<br/>está no banco?}
     D -->|sim| C
     D -->|não| E{Pré-filtro}
-    E -->|remetente bloqueado<br/>List-Unsubscribe / Precedence: bulk<br/>Auto-Submitted| F[Registrar ignorado<br/>marcar como lido]
+    E -->|remetente bloqueado<br/>List-Unsubscribe / Precedence: bulk<br/>Auto-Submitted: auto-replied| F[Registrar ignorado<br/>marcar como lido]
     F --> C
     E -->|passa ou VIP| G[Claude classifica:<br/>prioridade, categoria, resumo,<br/>palavras-chave, spam, ação]
     G -->|API indisponível| G2[Fallback por palavras-chave]
