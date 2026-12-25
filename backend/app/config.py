@@ -169,6 +169,11 @@ class Settings(BaseSettings):
     )
     BUSINESS_HOURS_START: int = 7
     BUSINESS_HOURS_END: int = 19
+    INITIAL_LOOKBACK_HOURS: int = Field(
+        default=24,
+        ge=0,
+        description="Na primeira execução, quantas horas de não lidos anteriores processar",
+    )
     MAX_EMAILS_PER_BATCH: int = Field(
         default=25,
         description="Número máximo de e-mails processados por ciclo",

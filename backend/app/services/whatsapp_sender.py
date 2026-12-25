@@ -77,7 +77,9 @@ class WhatsAppSender:
         if action_required and action_desc:
             lines += ["", f"Ação necessária: {action_desc}"]
 
-        if has_attachments:
+        if email_data.get("attachments_failed"):
+            lines += ["", "Anexos: falha ao salvar, abra o e-mail original"]
+        elif has_attachments:
             count_str = f"{attachment_count} arquivo(s)" if attachment_count else "arquivos"
             lines += ["", f"Anexos: {count_str}"]
 

@@ -76,6 +76,26 @@ async def _check_new_emails_async() -> Dict[str, Any]:
             await conn.execute(text("SELECT pg_advisory_unlock(:id)"), params)
 
 
+async def _reading_cutoff() -> datetime:
+    """Data mínima dos e-mails lidos: primeira execução menos INITIAL_LOOKBACK_HOURS.
+
+    Sem esse limite, a primeira execução marcaria como lida toda a caixa antiga e
+    enviaria WhatsApp de e-mails de meses atrás. A referência é o primeiro log
+    gravado (não a hora atual), então uma parada do sistema não perde e-mails.
+    """
+    from app.config import settings
+    from app.db.database import AsyncSessionLocal
+    from app.models.notification import ProcessingLog
+    from sqlalchemy import func, select
+
+    async with AsyncSessionLocal() as db:
+        first_run = (await db.execute(select(func.min(ProcessingLog.timestamp)))).scalar()
+    first_run = first_run or datetime.now(timezone.utc)
+    if first_run.tzinfo is None:
+        first_run = first_run.replace(tzinfo=timezone.utc)
+    return first_run - timedelta(hours=settings.INITIAL_LOOKBACK_HOURS)
+
+
 async def _run_cycle() -> Dict[str, Any]:
     from app.config import settings
     from app.db.database import AsyncSessionLocal
@@ -104,7 +124,9 @@ async def _run_cycle() -> Dict[str, Any]:
     att_handler = AttachmentHandler()
 
     try:
-        raw_emails = await reader.get_new_emails(max_emails=settings.MAX_EMAILS_PER_BATCH)
+        raw_emails = await reader.get_new_emails(
+            since=await _reading_cutoff(), max_emails=settings.MAX_EMAILS_PER_BATCH
+        )
     except Exception as e:
         logger.error("email_fetch_failed", error=str(e))
         await reader.close()
@@ -162,7 +184,12 @@ async def _run_cycle() -> Dict[str, Any]:
                         raw_attachments = await reader.get_attachments(message_id)
                         attachments_data = await att_handler.save_attachments(parsed, raw_attachments)
                     except Exception as e:
+                        # Avisa mesmo assim: o alerta não pode esperar pelo anexo
                         logger.warning("attachment_processing_failed", error=str(e))
+                        parsed["attachments_failed"] = True
+                        await log_svc.log_error(
+                            "attachments", type(e).__name__, str(e), {"message_id": message_id}
+                        )
 
                 # Resumo inteligente de PDFs + extração de boletos/NF
                 for att in attachments_data:
@@ -203,7 +230,7 @@ async def _run_cycle() -> Dict[str, Any]:
                     keywords_found=ai_result.get("keywords_found", []),
                     action_required=ai_result.get("action_required", False),
                     is_spam=False,
-                    has_attachments=bool(attachments_data),
+                    has_attachments=bool(attachments_data) or parsed.get("attachments_failed", False),
                     attachment_count=len(attachments_data),
                     processing_time_ms=duration_ms,
                     raw_data=parsed.get("raw_data", {}),

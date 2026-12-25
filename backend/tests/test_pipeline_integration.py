@@ -42,8 +42,10 @@ INBOX = [
 
 class FakeReader:
     marked = []
+    since = []
 
-    async def get_new_emails(self, max_emails=25):
+    async def get_new_emails(self, since, max_emails=25):
+        FakeReader.since.append(since)
         return INBOX
 
     async def get_attachments(self, mid):
@@ -154,14 +156,48 @@ def test_full_cycle(monkeypatch, tmp_path):
     assert stats2["emails_processed"] == 0
     assert FakeWhatsApp.sent == ["m1"]
 
+    # Corte de leitura: 24 h antes da primeira execução, e não anda com o relógio
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import text
+    first = datetime.now(timezone.utc) - timedelta(hours=24)
+    assert abs((FakeReader.since[0] - first).total_seconds()) < 60
+
+    async def age_logs():
+        async with engine.begin() as c:
+            await c.execute(text("UPDATE processing_logs SET timestamp = timestamp - interval '5 days'"))
+    asyncio.run(age_logs())
+    asyncio.run(_check_new_emails_async())
+    assert abs((FakeReader.since[-1] - (first - timedelta(days=5))).total_seconds()) < 60
+
+    # Falha ao baixar anexo: o alerta sai e o erro fica registrado
+    asyncio.run(reset())
+    FakeWhatsApp.sent.clear()
+    real_attachments = FakeReader.get_attachments
+
+    async def broken(self, mid):
+        raise RuntimeError("graph 503")
+    monkeypatch.setattr(FakeReader, "get_attachments", broken)
+    asyncio.run(_check_new_emails_async())
+    monkeypatch.setattr(FakeReader, "get_attachments", real_attachments)
+    assert FakeWhatsApp.sent == ["m1"]
+
+    async def stored_failure():
+        async with engine.connect() as c:
+            body = (await c.execute(text("SELECT message_body FROM notification_logs"))).scalar()
+            errors = (await c.execute(text(
+                "SELECT count(*) FROM processing_logs WHERE error_message = 'graph 503'"))).scalar()
+            return body, errors
+    body, errors = asyncio.run(stored_failure())
+    assert "falha ao salvar" in body and errors == 1
+
     # Ciclos simultâneos: só um roda, sem WhatsApp duplicado
     asyncio.run(reset())
     FakeWhatsApp.sent.clear()
     real_fetch = FakeReader.get_new_emails
 
-    async def slow_fetch(self, max_emails=25):
+    async def slow_fetch(self, since, max_emails=25):
         await asyncio.sleep(0.3)
-        return await real_fetch(self, max_emails)
+        return await real_fetch(self, since, max_emails)
     monkeypatch.setattr(FakeReader, "get_new_emails", slow_fetch)
 
     async def overlap():

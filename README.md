@@ -280,5 +280,7 @@ Desenvolvido para ambiente corporativo — escalável, seguro e pronto para prod
 - **O monitoramento roda no seu servidor** (`docker compose up -d`), não na Routine do Claude: a Routine não executa a cada minuto nem mantém o serviço no ar.
 - **Confira se a IA está ativa:** se a Claude API falhar (chave inválida, sem crédito), o sistema continua por palavras-chave e registra `claude_classification_failed` no log do `celery-worker`.
 - **E-mails processados são marcados como lidos** no Outlook, inclusive newsletters ignoradas. Só mensagens não lidas são analisadas.
+- **Primeira execução:** só entram não lidos das últimas 24 h (`INITIAL_LOOKBACK_HOURS`); os mais antigos ficam intactos.
+- **Falha ao salvar anexo:** o WhatsApp avisa e o erro vai para os logs, mas o download não é refeito; abra o e-mail original.
 - **WhatsApp:** fora da janela de 24 h desde a sua última mensagem ao número remetente, Meta e Twilio só entregam *templates* aprovados. O sistema envia texto livre, então alertas fora dessa janela podem ser recusados.
 - **Ciclos não se sobrepõem:** uma trava no PostgreSQL garante um ciclo por vez.

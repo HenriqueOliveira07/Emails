@@ -88,14 +88,15 @@ class OutlookEmailReader:
                     raise
                 await asyncio.sleep(2 ** attempt)
 
-    async def get_new_emails(self, max_emails: int = 25) -> List[Dict[str, Any]]:
-        """Busca e-mails não lidos da caixa de entrada."""
+    async def get_new_emails(self, since: datetime, max_emails: int = 25) -> List[Dict[str, Any]]:
+        """Busca e-mails não lidos da caixa de entrada recebidos a partir de `since` (UTC)."""
+        since_str = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         user = settings.OUTLOOK_EMAIL_ADDRESS
         url = f"{GRAPH_BASE}/users/{user}/mailFolders/inbox/messages"
         params = {
             # A Graph API exige que a propriedade do $orderby também apareça no
             # $filter (e primeiro), senão retorna "InefficientFilter".
-            "$filter": "receivedDateTime ge 1900-01-01T00:00:00Z and isRead eq false",
+            "$filter": f"receivedDateTime ge {since_str} and isRead eq false",
             "$orderby": "receivedDateTime asc",
             "$top": max_emails,
             "$select": (

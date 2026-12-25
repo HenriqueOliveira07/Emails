@@ -44,3 +44,23 @@ def test_db_works_across_celery_task_loops(monkeypatch):
             return (await db.execute(text("select 1"))).scalar()
 
     assert [run_async(query()) for _ in range(3)] == [1, 1, 1]
+
+
+def test_graph_query_only_reads_since_cutoff(monkeypatch):
+    """Sem data de corte, a primeira execução processaria toda a caixa antiga."""
+    import asyncio
+    from datetime import datetime, timezone
+
+    import app.services.email_reader as er
+
+    seen = {}
+
+    async def fake_get(self, url, params=None):
+        seen.update(params)
+        return {"value": []}
+
+    monkeypatch.setattr(er.OutlookEmailReader, "__init__", lambda self: None)
+    monkeypatch.setattr(er.OutlookEmailReader, "_get", fake_get)
+    since = datetime(2026, 12, 24, 9, 0, tzinfo=timezone.utc)
+    asyncio.run(er.OutlookEmailReader().get_new_emails(since=since))
+    assert seen["$filter"] == "receivedDateTime ge 2026-12-24T09:00:00Z and isRead eq false"
