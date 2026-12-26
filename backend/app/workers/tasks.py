@@ -425,11 +425,10 @@ async def _retry_failed_async() -> Dict[str, Any]:
     from app.models.notification import NotificationLog, NotificationStatus
     from app.models.email import EmailRecord
     from app.services.whatsapp_sender import WhatsAppSender
-    from app.services.ai_classifier import AIClassifier
     from sqlalchemy import select
-    from datetime import date
 
-    today_start = datetime.combine(date.today(), datetime.min.time()).replace(tzinfo=timezone.utc)
+    # Janela corrida: com "hoje" em UTC, falhas das 20h59 deixavam de ser reenviadas às 21h
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     retried = 0
 
     async with AsyncSessionLocal() as db:
@@ -437,21 +436,26 @@ async def _retry_failed_async() -> Dict[str, Any]:
             select(NotificationLog).where(
                 NotificationLog.status == NotificationStatus.FAILED,
                 NotificationLog.retry_count < 3,
-                NotificationLog.created_at >= today_start,
+                NotificationLog.created_at >= cutoff,
             )
         )).scalars().all()
 
         sender = WhatsAppSender()
         for notif in failed:
             try:
-                result = await sender._send_message(notif.recipient, notif.message_body)
+                email = await db.get(EmailRecord, notif.email_id) if notif.email_id else None
+                result = await sender.resend(notif, email)
                 if result.get("success"):
                     notif.status = NotificationStatus.SENT
                     notif.sent_at = datetime.now(timezone.utc)
                     notif.external_id = result.get("external_id", "")
+                    if email:
+                        email.whatsapp_sent = True
+                        email.whatsapp_sent_at = notif.sent_at
                     retried += 1
                 else:
                     notif.retry_count += 1
+                    notif.error_message = result.get("error", "")
             except Exception as e:
                 notif.retry_count += 1
                 notif.error_message = str(e)

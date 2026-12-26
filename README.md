@@ -114,6 +114,28 @@ docker compose logs -f celery-worker
 3. Configure `META_WHATSAPP_PHONE_NUMBER_ID`, `META_WHATSAPP_ACCESS_TOKEN`
 4. `WHATSAPP_PROVIDER=meta`
 
+### Template de mensagem (obrigatório para uso real)
+
+Fora da janela de 24 h desde a sua última mensagem ao número remetente, o WhatsApp só entrega
+*templates* aprovados. Cadastre um template de categoria **Utility**, idioma `pt_BR`, com este corpo:
+
+```
+Novo e-mail importante recebido
+Prioridade: {{1}}
+Remetente: {{2}}
+Assunto: {{3}}
+Horário: {{4}}
+Resumo: {{5}}
+Anexos: {{6}}
+Abra o Outlook para ver a mensagem completa.
+```
+
+- **Twilio:** crie em *Content Template Builder*, envie para aprovação e preencha `TWILIO_CONTENT_SID` (`HX...`).
+- **Meta:** crie no *WhatsApp Manager* e preencha `META_WHATSAPP_TEMPLATE_NAME`.
+
+Com o campo vazio, o sistema envia texto livre, o que serve para testes no Sandbox. O resumo diário
+e as mensagens manuais são sempre texto livre e podem ser recusados fora da janela.
+
 ## Serviços e Portas
 
 | Serviço | Porta | Descrição |
@@ -282,5 +304,5 @@ Desenvolvido para ambiente corporativo — escalável, seguro e pronto para prod
 - **E-mails processados são marcados como lidos** no Outlook, inclusive newsletters ignoradas. Só mensagens não lidas são analisadas.
 - **Primeira execução:** só entram não lidos das últimas 24 h (`INITIAL_LOOKBACK_HOURS`); os mais antigos ficam intactos.
 - **Falha ao salvar anexo:** o WhatsApp avisa e o erro vai para os logs, mas o download não é refeito; abra o e-mail original.
-- **WhatsApp:** fora da janela de 24 h desde a sua última mensagem ao número remetente, Meta e Twilio só entregam *templates* aprovados. O sistema envia texto livre, então alertas fora dessa janela podem ser recusados.
+- **WhatsApp:** configure o template aprovado (seção *Template de mensagem*); sem ele, alertas fora da janela de 24 h podem ser recusados. O motivo da recusa imediata aparece no histórico de notificações.
 - **Ciclos não se sobrepõem:** uma trava no PostgreSQL garante um ciclo por vez.

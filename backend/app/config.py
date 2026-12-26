@@ -115,12 +115,21 @@ class Settings(BaseSettings):
     # Twilio específico
     TWILIO_ACCOUNT_SID: str = Field(default="", description="Account SID do Twilio")
     TWILIO_AUTH_TOKEN: str = Field(default="", description="Auth Token do Twilio")
+    TWILIO_CONTENT_SID: str = Field(
+        default="", description="Content SID (HX...) do template aprovado; vazio envia texto livre"
+    )
     # Meta específico
     META_WHATSAPP_PHONE_NUMBER_ID: str = Field(
         default="", description="Phone Number ID da Meta Business API"
     )
     META_WHATSAPP_ACCESS_TOKEN: str = Field(
         default="", description="Access Token permanente da Meta"
+    )
+    META_WHATSAPP_TEMPLATE_NAME: str = Field(
+        default="", description="Nome do template aprovado; vazio envia texto livre"
+    )
+    META_WHATSAPP_TEMPLATE_LANGUAGE: str = Field(
+        default="pt_BR", description="Idioma do template aprovado"
     )
 
     # -------------------------------------------------------------------------

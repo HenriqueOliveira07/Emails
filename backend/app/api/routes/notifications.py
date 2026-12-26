@@ -79,6 +79,7 @@ async def retry_notification(
     notification_id: int, db: AsyncSession = Depends(get_db)
 ) -> Dict[str, Any]:
     """Reenvia uma notificação que falhou."""
+    from app.models.email import EmailRecord
     from app.services.whatsapp_sender import WhatsAppSender
     from datetime import datetime, timezone
 
@@ -89,14 +90,18 @@ async def retry_notification(
     if not notif:
         raise HTTPException(status_code=404, detail="Notificação não encontrada")
 
+    email = await db.get(EmailRecord, notif.email_id) if notif.email_id else None
     sender = WhatsAppSender()
-    send_result = await sender._send_message(notif.recipient, notif.message_body)
+    send_result = await sender.resend(notif, email)
     await sender.close()
 
     if send_result.get("success"):
         notif.status = NotificationStatus.SENT
         notif.sent_at = datetime.now(timezone.utc)
         notif.external_id = send_result.get("external_id", "")
+        if email:
+            email.whatsapp_sent = True
+            email.whatsapp_sent_at = notif.sent_at
     else:
         notif.status = NotificationStatus.FAILED
         notif.retry_count += 1

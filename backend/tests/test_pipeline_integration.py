@@ -205,3 +205,28 @@ def test_full_cycle(monkeypatch, tmp_path):
     results = asyncio.run(overlap())
     assert sum(1 for r in results if r.get("skipped")) == 1
     assert FakeWhatsApp.sent == ["m1"]
+
+    # Reenvio: falha de ontem à noite (< 24 h) é reenviada, mais antiga não
+    async def resend(self, notif, email=None):
+        FakeWhatsApp.resent.append(email.message_id)
+        return {"success": True, "external_id": "wa-2"}
+    FakeWhatsApp.resent = []
+    monkeypatch.setattr(FakeWhatsApp, "resend", resend, raising=False)
+    from app.workers.tasks import _retry_failed_async
+
+    async def fail_at(age):
+        async with engine.begin() as c:
+            await c.execute(text("UPDATE email_records SET whatsapp_sent = false"))
+            await c.execute(text(
+                f"UPDATE notification_logs SET status = 'FAILED', created_at = now() - interval '{age}'"))
+
+    async def flagged():
+        async with engine.connect() as c:
+            return (await c.execute(text(
+                "SELECT whatsapp_sent FROM email_records WHERE message_id = 'm1'"))).scalar()
+
+    asyncio.run(fail_at("25 hours"))
+    assert asyncio.run(_retry_failed_async())["retried"] == 0
+    asyncio.run(fail_at("23 hours"))
+    assert asyncio.run(_retry_failed_async())["retried"] == 1
+    assert FakeWhatsApp.resent == ["m1"] and asyncio.run(flagged()) is True
