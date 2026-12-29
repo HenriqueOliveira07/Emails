@@ -230,3 +230,55 @@ def test_full_cycle(monkeypatch, tmp_path):
     asyncio.run(fail_at("23 hours"))
     assert asyncio.run(_retry_failed_async())["retried"] == 1
     assert FakeWhatsApp.resent == ["m1"] and asyncio.run(flagged()) is True
+
+    # Leitura parada: avisa na 3ª falha seguida, sem repetir, e rearma após voltar
+    asyncio.run(reset())
+    outages = []
+
+    async def send_outage_alert(self, reason):
+        outages.append(reason)
+        return await _RealWhatsApp.send_outage_alert(self, reason)
+
+    async def _send_message(self, to, body, variables=None):
+        return {"success": True, "external_id": "wa-3"}
+    monkeypatch.setattr(FakeWhatsApp, "send_outage_alert", send_outage_alert, raising=False)
+    monkeypatch.setattr(FakeWhatsApp, "_send_message", _send_message, raising=False)
+
+    def expired_secret():
+        raise RuntimeError("AADSTS7000222: segredo expirado")
+
+    def fail_cycles(n):
+        monkeypatch.setattr(er, "OutlookEmailReader", expired_secret)
+        for _ in range(n):
+            assert "AADSTS7000222" in asyncio.run(_check_new_emails_async())["error"]
+        monkeypatch.setattr(er, "OutlookEmailReader", FakeReader)
+
+    fail_cycles(2)
+    assert outages == []
+    fail_cycles(3)
+    assert len(outages) == 1 and "AADSTS7000222" in outages[0]
+    asyncio.run(_check_new_emails_async())
+    fail_cycles(2)
+    assert len(outages) == 1
+    fail_cycles(1)
+    assert len(outages) == 2
+
+    # O painel reflete a última leitura
+    from app.api.routes.dashboard import health_check
+
+    async def outlook_status():
+        async with database.AsyncSessionLocal() as db:
+            return (await health_check(db))["services"]["outlook"]["status"]
+    assert asyncio.run(outlook_status()) == "error"
+    asyncio.run(_check_new_emails_async())
+    assert asyncio.run(outlook_status()) == "ok"
+
+    # Resumo diário conta os erros de verdade
+    daily = []
+
+    async def send_daily_summary(self, stats):
+        daily.append(stats)
+    monkeypatch.setattr(FakeWhatsApp, "send_daily_summary", send_daily_summary, raising=False)
+    from app.workers.tasks import _send_daily_summary_async
+    asyncio.run(_send_daily_summary_async())
+    assert daily[0]["errors"] == 8

@@ -4,7 +4,7 @@ Suporta Twilio e Meta (WhatsApp Business API direta).
 """
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -22,6 +22,7 @@ PRIORITY_TAGS = {
 }
 
 EMAIL_ALERT_TITLE = "Novo e-mail importante recebido"
+OUTAGE_ALERT_TITLE = "Monitoramento de e-mails parado"
 
 
 def _template_value(value: str, limit: int) -> str:
@@ -140,6 +141,20 @@ class WhatsAppSender:
                 {"priority": email.priority.value, "summary": email.ai_summary},
             )
         return await self._send_message(notif.recipient, notif.message_body, variables)
+
+    async def send_outage_alert(self, reason: str) -> Tuple[str, Dict[str, Any]]:
+        """Avisa que a leitura do Outlook parou. Retorna o texto e o resultado do envio."""
+        reason = _template_value(reason, 300)
+        body = (
+            f"[CRÍTICO]\n{OUTAGE_ALERT_TITLE}\n\n"
+            "Não foi possível ler o Outlook nas últimas tentativas. "
+            f"Novos e-mails não estão gerando alertas.\n\nMotivo: {reason}"
+        )
+        variables = [
+            "CRÍTICO", "Sistema de monitoramento", OUTAGE_ALERT_TITLE, _format_time(None),
+            f"Novos e-mails não estão gerando alertas. Motivo: {reason}", "nenhum",
+        ]
+        return body, await self._send_message(settings.WHATSAPP_TO_NUMBER, body, variables)
 
     async def send_daily_summary(self, stats: Dict[str, Any]) -> Dict[str, Any]:
         """Envia resumo diário via WhatsApp."""

@@ -173,6 +173,22 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
         status["services"]["redis"] = {"status": "error", "error": str(e)}
         status["overall"] = "degraded"
 
+    # Outlook: resultado da última tentativa de leitura feita pelo worker
+    if status["services"]["postgresql"]["status"] == "ok":
+        last = (await db.execute(
+            select(ProcessingLog)
+            .where(ProcessingLog.action.in_(["cycle_complete", "email_fetch"]))
+            .order_by(ProcessingLog.id.desc())
+            .limit(1)
+        )).scalar_one_or_none()
+        if last is None:
+            status["services"]["outlook"] = {"status": "pending", "error": "aguardando primeira leitura"}
+        elif last.success:
+            status["services"]["outlook"] = {"status": "ok"}
+        else:
+            status["services"]["outlook"] = {"status": "error", "error": last.error_message}
+            status["overall"] = "degraded"
+
     return status
 
 

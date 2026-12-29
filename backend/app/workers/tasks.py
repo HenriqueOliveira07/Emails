@@ -96,6 +96,68 @@ async def _reading_cutoff() -> datetime:
     return first_run - timedelta(hours=settings.INITIAL_LOOKBACK_HOURS)
 
 
+# Falhas seguidas de leitura antes de avisar (~3 min; ignora oscilações breves)
+FETCH_FAILURES_BEFORE_ALERT = 3
+# Repete o aviso uma vez por dia enquanto a leitura continuar parada
+OUTAGE_ALERT_INTERVAL = timedelta(hours=24)
+
+
+async def _report_fetch_failure(whatsapp, error: Exception) -> None:
+    """Registra a falha de leitura e avisa por WhatsApp se ela persistir.
+
+    Sem isso, um segredo do Azure expirado pararia o monitoramento em silêncio, e a
+    ausência de alertas pareceria ausência de e-mails importantes.
+    """
+    from app.config import settings
+    from app.db.database import AsyncSessionLocal
+    from app.models.notification import (
+        NotificationChannel, NotificationLog, NotificationStatus, ProcessingLog,
+    )
+    from app.services.log_service import LogService
+    from app.services.whatsapp_sender import OUTAGE_ALERT_TITLE
+    from sqlalchemy import func, select
+
+    reason = str(error) or type(error).__name__
+    async with AsyncSessionLocal() as db:
+        await LogService(db).log_error("email_fetch", type(error).__name__, reason, {})
+        await db.commit()
+
+        last_ok = (await db.execute(
+            select(func.max(ProcessingLog.timestamp)).where(ProcessingLog.action == "cycle_complete")
+        )).scalar() or datetime.min.replace(tzinfo=timezone.utc)
+        failures = (await db.execute(
+            select(func.count(ProcessingLog.id)).where(
+                ProcessingLog.action == "email_fetch", ProcessingLog.timestamp > last_ok
+            )
+        )).scalar() or 0
+        if failures < FETCH_FAILURES_BEFORE_ALERT:
+            return
+
+        alerted = (await db.execute(
+            select(func.count(NotificationLog.id)).where(
+                NotificationLog.message_body.contains(OUTAGE_ALERT_TITLE),
+                NotificationLog.created_at > max(
+                    last_ok, datetime.now(timezone.utc) - OUTAGE_ALERT_INTERVAL
+                ),
+            )
+        )).scalar()
+        if alerted:
+            return
+
+        body, result = await whatsapp.send_outage_alert(reason)
+        sent = result.get("success", False)
+        db.add(NotificationLog(
+            channel=NotificationChannel.WHATSAPP,
+            recipient=settings.WHATSAPP_TO_NUMBER,
+            message_body=body,
+            status=NotificationStatus.SENT if sent else NotificationStatus.FAILED,
+            sent_at=datetime.now(timezone.utc) if sent else None,
+            error_message=result.get("error", ""),
+            external_id=result.get("external_id", ""),
+        ))
+        await db.commit()
+
+
 async def _run_cycle() -> Dict[str, Any]:
     from app.config import settings
     from app.db.database import AsyncSessionLocal
@@ -118,19 +180,25 @@ async def _run_cycle() -> Dict[str, Any]:
         "errors": 0,
     }
 
-    reader = OutlookEmailReader()
+    reader = None
     classifier = AIClassifier()
     whatsapp = WhatsAppSender()
     att_handler = AttachmentHandler()
 
     try:
+        # A criação já consulta o Azure e falha se o tenant for inválido
+        reader = OutlookEmailReader()
         raw_emails = await reader.get_new_emails(
             since=await _reading_cutoff(), max_emails=settings.MAX_EMAILS_PER_BATCH
         )
     except Exception as e:
         logger.error("email_fetch_failed", error=str(e))
-        await reader.close()
-        await whatsapp.close()
+        try:
+            await _report_fetch_failure(whatsapp, e)
+        finally:
+            if reader:
+                await reader.close()
+            await whatsapp.close()
         return {"error": str(e), **stats}
 
     async with AsyncSessionLocal() as db:
@@ -345,7 +413,7 @@ async def _send_daily_summary_async() -> Dict[str, Any]:
     from app.db.database import AsyncSessionLocal
     from app.models.email import EmailRecord, PriorityLevel
     from app.models.email import EmailAttachment
-    from app.models.notification import NotificationLog, NotificationStatus
+    from app.models.notification import NotificationLog, NotificationStatus, ProcessingLog
     from app.services.whatsapp_sender import WhatsAppSender
     from sqlalchemy import func, select
     from datetime import date
@@ -398,6 +466,12 @@ async def _send_daily_summary_async() -> Dict[str, Any]:
             )
         )).scalar() or 0
 
+        errors = (await db.execute(
+            select(func.count(ProcessingLog.id)).where(
+                ProcessingLog.timestamp >= today_start, ProcessingLog.success.is_(False)
+            )
+        )).scalar() or 0
+
     stats = {
         "total": total,
         "critical": critical,
@@ -406,7 +480,7 @@ async def _send_daily_summary_async() -> Dict[str, Any]:
         "low": low,
         "attachments": attachments,
         "notifications": notifications,
-        "errors": 0,
+        "errors": errors,
     }
 
     sender = WhatsAppSender()

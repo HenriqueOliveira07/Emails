@@ -303,6 +303,7 @@ Desenvolvido para ambiente corporativo — escalável, seguro e pronto para prod
 - **Confira se a IA está ativa:** se a Claude API falhar (chave inválida, sem crédito), o sistema continua por palavras-chave e registra `claude_classification_failed` no log do `celery-worker`.
 - **E-mails processados são marcados como lidos** no Outlook, inclusive newsletters ignoradas. Só mensagens não lidas são analisadas.
 - **Primeira execução:** só entram não lidos das últimas 24 h (`INITIAL_LOOKBACK_HOURS`); os mais antigos ficam intactos.
+- **Leitura do Outlook parada** (ex.: segredo do Azure expirado): após 3 falhas seguidas chega um WhatsApp com o motivo, repetido a cada 24 h até voltar. Se o servidor inteiro cair, não há aviso; use um monitor externo.
 - **Falha ao salvar anexo:** o WhatsApp avisa e o erro vai para os logs, mas o download não é refeito; abra o e-mail original.
 - **WhatsApp:** configure o template aprovado (seção *Template de mensagem*); sem ele, alertas fora da janela de 24 h podem ser recusados. O motivo da recusa imediata aparece no histórico de notificações.
 - **Ciclos não se sobrepõem:** uma trava no PostgreSQL garante um ciclo por vez.
