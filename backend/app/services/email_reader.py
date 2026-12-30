@@ -63,7 +63,8 @@ class OutlookEmailReader:
         for attempt in range(4):
             try:
                 resp = await self._client.get(url, headers=self._headers(), params=params)
-                if resp.status_code == 429:
+                # Na última tentativa o 429 vira erro: devolver vazio pareceria "sem e-mails"
+                if resp.status_code == 429 and attempt < 3:
                     retry_after = int(resp.headers.get("Retry-After", 5))
                     await asyncio.sleep(retry_after)
                     continue

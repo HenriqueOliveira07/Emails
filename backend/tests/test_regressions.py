@@ -64,3 +64,34 @@ def test_graph_query_only_reads_since_cutoff(monkeypatch):
     since = datetime(2026, 12, 24, 9, 0, tzinfo=timezone.utc)
     asyncio.run(er.OutlookEmailReader().get_new_emails(since=since))
     assert seen["$filter"] == "receivedDateTime ge 2026-12-24T09:00:00Z and isRead eq false"
+
+
+def test_persistent_throttling_is_reported_as_failure(monkeypatch):
+    """429 contínuo não pode parecer "nenhum e-mail novo": o aviso de leitura parada depende do erro."""
+    import asyncio
+
+    import httpx
+
+    import app.services.email_reader as er
+
+    waits = []
+
+    async def fake_sleep(seconds):
+        waits.append(seconds)
+
+    async def run():
+        reader = er.OutlookEmailReader()
+        reader._client = httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(429, headers={"Retry-After": "7"}))
+        )
+        try:
+            await reader._get("https://graph.example/messages")
+        finally:
+            await reader.close()
+
+    monkeypatch.setattr(er.OutlookEmailReader, "__init__", lambda self: None)
+    monkeypatch.setattr(er.OutlookEmailReader, "_headers", lambda self: {})
+    monkeypatch.setattr(er.asyncio, "sleep", fake_sleep)
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(run())
+    assert waits == [7, 7, 7]
