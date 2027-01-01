@@ -158,9 +158,9 @@ class WhatsAppSender:
 
     async def send_daily_summary(self, stats: Dict[str, Any]) -> Dict[str, Any]:
         """Envia resumo diário via WhatsApp."""
-        today = datetime.now().strftime("%d/%m/%Y")
+        today = datetime.now(ZoneInfo(settings.TIMEZONE)).strftime("%d/%m/%Y")
         message = (
-            f"RESUMO DIÁRIO — {today}\n\n"
+            f"RESUMO DIÁRIO — {today} (últimas 24 h)\n\n"
             f"E-mails processados: {stats.get('total', 0)}\n"
             f"Críticos: {stats.get('critical', 0)}\n"
             f"Alto: {stats.get('high', 0)}\n"

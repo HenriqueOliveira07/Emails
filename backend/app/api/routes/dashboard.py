@@ -1,7 +1,6 @@
 """
 Endpoints do painel de controle principal.
 """
-from datetime import date, datetime, timezone
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends
@@ -11,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.models.email import EmailAttachment, EmailRecord, PriorityLevel
 from app.models.notification import NotificationLog, NotificationStatus, ProcessingLog
+from app.utils.local_time import local_day_start
 
 router = APIRouter()
 
@@ -18,7 +18,7 @@ router = APIRouter()
 @router.get("/stats")
 async def get_stats(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     """Estatísticas do dia atual."""
-    today_start = datetime.combine(date.today(), datetime.min.time()).replace(tzinfo=timezone.utc)
+    today_start = local_day_start()
 
     total = (await db.execute(
         select(func.count(EmailRecord.id)).where(EmailRecord.processed_at >= today_start)
@@ -63,7 +63,7 @@ async def get_stats(db: AsyncSession = Depends(get_db)) -> Dict[str, Any]:
     )).scalar() or 0
 
     return {
-        "date": date.today().isoformat(),
+        "date": today_start.date().isoformat(),
         "total_emails": total,
         "by_priority": by_priority,
         "spam": spam_count,

@@ -416,59 +416,59 @@ async def _send_daily_summary_async() -> Dict[str, Any]:
     from app.models.notification import NotificationLog, NotificationStatus, ProcessingLog
     from app.services.whatsapp_sender import WhatsAppSender
     from sqlalchemy import func, select
-    from datetime import date
 
-    today_start = datetime.combine(date.today(), datetime.min.time()).replace(tzinfo=timezone.utc)
+    # Enviado às 8h: contar só "hoje" deixaria de fora o expediente da véspera
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
 
     async with AsyncSessionLocal() as db:
         total = (await db.execute(
-            select(func.count(EmailRecord.id)).where(EmailRecord.processed_at >= today_start)
+            select(func.count(EmailRecord.id)).where(EmailRecord.processed_at >= since)
         )).scalar() or 0
 
         critical = (await db.execute(
             select(func.count(EmailRecord.id)).where(
-                EmailRecord.processed_at >= today_start,
+                EmailRecord.processed_at >= since,
                 EmailRecord.priority == PriorityLevel.CRITICAL,
             )
         )).scalar() or 0
 
         high = (await db.execute(
             select(func.count(EmailRecord.id)).where(
-                EmailRecord.processed_at >= today_start,
+                EmailRecord.processed_at >= since,
                 EmailRecord.priority == PriorityLevel.HIGH,
             )
         )).scalar() or 0
 
         medium = (await db.execute(
             select(func.count(EmailRecord.id)).where(
-                EmailRecord.processed_at >= today_start,
+                EmailRecord.processed_at >= since,
                 EmailRecord.priority == PriorityLevel.MEDIUM,
             )
         )).scalar() or 0
 
         low = (await db.execute(
             select(func.count(EmailRecord.id)).where(
-                EmailRecord.processed_at >= today_start,
+                EmailRecord.processed_at >= since,
                 EmailRecord.priority == PriorityLevel.LOW,
             )
         )).scalar() or 0
 
         attachments = (await db.execute(
             select(func.count(EmailAttachment.id)).join(EmailRecord).where(
-                EmailRecord.processed_at >= today_start
+                EmailRecord.processed_at >= since
             )
         )).scalar() or 0
 
         notifications = (await db.execute(
             select(func.count(NotificationLog.id)).where(
-                NotificationLog.created_at >= today_start,
+                NotificationLog.created_at >= since,
                 NotificationLog.status == NotificationStatus.SENT,
             )
         )).scalar() or 0
 
         errors = (await db.execute(
             select(func.count(ProcessingLog.id)).where(
-                ProcessingLog.timestamp >= today_start, ProcessingLog.success.is_(False)
+                ProcessingLog.timestamp >= since, ProcessingLog.success.is_(False)
             )
         )).scalar() or 0
 

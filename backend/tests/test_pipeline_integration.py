@@ -282,3 +282,16 @@ def test_full_cycle(monkeypatch, tmp_path):
     from app.workers.tasks import _send_daily_summary_async
     asyncio.run(_send_daily_summary_async())
     assert daily[0]["errors"] == 8
+
+    # Às 8h o resumo cobre as 24 h anteriores, inclusive o expediente da véspera
+    async def processed(ago):
+        async with engine.begin() as c:
+            await c.execute(text(f"UPDATE email_records SET processed_at = now() - interval '{ago}'"))
+            return (await c.execute(text("SELECT count(*) FROM email_records"))).scalar()
+
+    count = asyncio.run(processed("23 hours"))
+    asyncio.run(_send_daily_summary_async())
+    assert count > 0 and daily[1]["total"] == count
+    asyncio.run(processed("25 hours"))
+    asyncio.run(_send_daily_summary_async())
+    assert daily[2]["total"] == 0

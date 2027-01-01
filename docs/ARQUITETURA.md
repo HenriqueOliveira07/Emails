@@ -95,7 +95,7 @@ Rotinas agendadas adicionais:
 |--------|--------|-----------|
 | `check_new_emails` | a cada `CHECK_INTERVAL_SECONDS` (60s) | ciclo acima |
 | `retry_failed_notifications` | a cada 5 min | reenvia notificações com status falhou |
-| `send_daily_summary` | diariamente às 08:00 | resumo do dia por WhatsApp |
+| `send_daily_summary` | diariamente às 08:00 | resumo das últimas 24 h por WhatsApp |
 | `cleanup_old_logs` | domingos às 02:00 | remove logs além de `LOG_RETENTION_DAYS` (LGPD) |
 
 ## 3. Sequência de um e-mail crítico
